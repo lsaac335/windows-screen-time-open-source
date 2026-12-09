@@ -39,7 +39,14 @@ internal sealed class MediaSessionMonitor : IMediaSessionMonitor
                 Rebuild();
             });
         }
-        catch (Exception) { if (!_disposed && generation == _generation) Status = "unavailable"; }
+        catch (Exception ex)
+        {
+            if (!_disposed && generation == _generation)
+            {
+                Status = "unavailable";
+                AppLogger.Warn("MediaSession", "Failed to initialize system media session monitor.", ex);
+            }
+        }
     }
     private void SessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args) => QueueRefresh();
     private void PlaybackChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args) => QueueRefresh();
@@ -70,7 +77,12 @@ internal sealed class MediaSessionMonitor : IMediaSessionMonitor
             Status = "ready; sessions=" + _sessions.Count + "; playing=" + playing.Count;
             _changed(playing);
         }
-        catch (Exception) { Status = "unavailable"; _changed(new HashSet<string>(StringComparer.OrdinalIgnoreCase)); }
+        catch (Exception ex)
+        {
+            Status = "unavailable";
+            AppLogger.Warn("MediaSession", "Failed to rebuild active media sessions.", ex);
+            _changed(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
     }
     private void Detach()
     {

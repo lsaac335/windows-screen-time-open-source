@@ -149,8 +149,9 @@ namespace ScreenTime
                     dc.DrawRoundedRectangle(hoverBrush, null, new Rect(slotLeft + 1, top, Math.Max(2, slot - 2), ch), 8, 8);
 
                 var item = buckets[b];
-                double maxBarW = CompactWidgetMode ? 28 : (vCount <= 7 ? 34 : 22);
-                double outerW = Math.Min(maxBarW, Math.Max(6, slot * (CompactWidgetMode ? 0.78 : 0.62)));
+                double maxBarW = CompactWidgetMode ? 28 : (vCount <= 7 ? 34 : vCount <= 14 ? 22 : 12);
+                double minBarW = vCount > 14 ? 4 : 6;
+                double outerW = Math.Min(maxBarW, Math.Max(minBarW, slot * (CompactWidgetMode ? 0.78 : vCount > 14 ? 0.68 : 0.62)));
 
                 if (_hasData && !item.AllFuture && (item.Screen > 0.5 || item.Metric > 0.5))
                 {
@@ -216,6 +217,7 @@ namespace ScreenTime
         private static bool ShouldDrawBucketLabel(int bucket, int vCount)
         {
             if (vCount <= 7) return true;
+            if (vCount > 14) return bucket % 5 == 0 || bucket == vCount - 1;
             // 12 buckets (00, 02, 04, ..., 22) -> show 00, 04, 08, 12, 16, 20, 22
             return bucket % 2 == 0 || bucket == vCount - 1;
         }

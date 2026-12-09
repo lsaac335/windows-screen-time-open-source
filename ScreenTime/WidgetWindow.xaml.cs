@@ -20,12 +20,21 @@ public partial class WidgetWindow : Window
     private readonly ContextMenu _menu = new();
     private readonly MenuItem _lockedMenu = new() { Header = "锁定位置", IsCheckable = true };
     private readonly MenuItem _pinnedMenu = new() { Header = "浮动置顶", IsCheckable = true };
+    private readonly MenuItem _compactMenu = new() { Header = "紧凑尺寸", IsCheckable = true };
+    private readonly MenuItem _metricActiveMenu = new() { Header = "显示：活跃时长", IsCheckable = true };
+    private readonly MenuItem _metricForegroundMenu = new() { Header = "显示：前台时长", IsCheckable = true };
+    private readonly MenuItem _metricVisibleMenu = new() { Header = "显示：可见时长", IsCheckable = true };
+    private readonly MenuItem _opacity100Menu = new() { Header = "透明度 100%", IsCheckable = true };
+    private readonly MenuItem _opacity90Menu = new() { Header = "透明度 90%", IsCheckable = true };
+    private readonly MenuItem _opacity80Menu = new() { Header = "透明度 80%", IsCheckable = true };
+    private readonly MenuItem _opacity70Menu = new() { Header = "透明度 70%", IsCheckable = true };
     private readonly MenuItem _darkMenu = new() { Header = "深色模式", IsCheckable = true };
     private readonly MenuItem _lightMenu = new() { Header = "浅色模式", IsCheckable = true };
     private readonly MenuItem _systemThemeMenu = new() { Header = "跟随系统主题", IsCheckable = true };
     private readonly List<WidgetAppRow> _appRows = new();
     private bool _allowClose, _placed, _rendering, _modeChanging;
     private bool? _lastPinned;
+    private bool? _lastCompact;
     private bool _dragPending, _dragging;
     private Point _dragStartScreen, _dragStartWindow;
     private string _modeText = "桌面浮窗", _modeDetail = "普通窗口可以覆盖组件。点击任务栏入口或托盘的“显示小组件”可重新唤出。";
@@ -43,8 +52,9 @@ public partial class WidgetWindow : Window
         WidgetCard.ContextMenu = _menu;
         _menu.Opened += (_, _) => RefreshMenu();
         _controller.Updated += Controller_Updated;
+        _controller.IconsUpdated += Controller_IconsUpdated;
         Closing += Widget_Closing;
-        Closed += (_, _) => { _controller.Updated -= Controller_Updated; DesktopWidgetHost.Detach(this); };
+        Closed += (_, _) => { _controller.Updated -= Controller_Updated; _controller.IconsUpdated -= Controller_IconsUpdated; DesktopWidgetHost.Detach(this); };
         IsVisibleChanged += (_, _) => { if (IsVisible) Render(); else CancelDrag(); };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() => { if (IsVisible && !_dragPending) ClampPosition(); }));
         PreviewKeyDown += (_, e) =>
@@ -120,11 +130,18 @@ public partial class WidgetWindow : Window
     private void Controller_Updated()
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(Controller_Updated)); return; }
-        if (!IsVisible) return;
+        if (!IsVisible || WindowState == WindowState.Minimized) return;
         if (_lastPinned != _controller.WidgetPinned)
             RefreshMode();
         Render();
         if (_menu.IsOpen) RefreshMenu();
+    }
+
+    private void Controller_IconsUpdated()
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(Controller_IconsUpdated)); return; }
+        if (!IsVisible || WindowState == WindowState.Minimized || _rendering) return;
+        Render();
     }
 
     private void Render()
@@ -134,34 +151,68 @@ public partial class WidgetWindow : Window
         try
         {
             ThemeManager.Apply(this, _controller.DarkMode);
+            WidgetBrandTitle.Text = LocalizationManager.Get("App_Name");
+            WidgetRootGrid.Opacity = Math.Clamp(_controller.WidgetOpacity, 0.5, 1.0);
+            ApplyCompactLayout(_controller.WidgetCompact);
+
             var day = _controller.GetDay(_controller.Today);
-            WidgetDate.Text = _controller.Today.ToString("M月d日", CultureInfo.GetCultureInfo("zh-CN"));
+            bool en = LocalizationManager.IsEnglish;
+            WidgetDate.Text = en
+                ? _controller.Today.ToString("MMM d", CultureInfo.InvariantCulture)
+                : _controller.Today.ToString("M月d日", CultureInfo.GetCultureInfo("zh-CN"));
+
+            string metric = _controller.WidgetMetric;
+            bool isVisibleMetric = metric == "visible";
+            bool isForegroundMetric = metric == "foreground";
+            string metricLabel = isVisibleMetric
+                ? LocalizationManager.Get("Metric_Visible")
+                : isForegroundMetric ? LocalizationManager.Get("Metric_Foreground") : LocalizationManager.Get("Metric_Active");
+            WidgetMetricLabel.Text = (en ? $"Today {metricLabel} ▾" : $"今日{metricLabel} ▾");
+
+            double heroSeconds = isVisibleMetric ? day.VisibleSeconds : isForegroundMetric ? day.RawForegroundSeconds : day.ForegroundSeconds;
+            bool hasMetricData = isVisibleMetric ? day.VisibilityObservedSeconds > 0 : day.HasData;
             WidgetScreen.Text = day.HasData ? ShortDuration(day.ScreenSeconds) : "—";
-            DurationTypography.Set(WidgetForeground, day.HasData ? ShortDuration(day.ForegroundSeconds) : "—");
-            double? pct = day.HasData && day.ScreenSeconds > 0 ? Math.Clamp(day.ForegroundSeconds / day.ScreenSeconds, 0, 1) : null;
-            WidgetPctText.Text = pct.HasValue ? pct.Value.ToString("P0", CultureInfo.GetCultureInfo("zh-CN")) : "—";
+            string heroDuration = hasMetricData
+                ? ((isForegroundMetric && day.HasLegacyActivity ? "≥ " : "") + ShortDuration(heroSeconds))
+                : "—";
+            DurationTypography.Set(WidgetForeground, heroDuration);
+
+            double? pct = !isVisibleMetric && day.HasData && day.ScreenSeconds > 0
+                ? Math.Clamp(heroSeconds / day.ScreenSeconds, 0, 1)
+                : null;
+            WidgetPctText.Text = isVisibleMetric
+                ? (day.VisibilityObservedSeconds > 0 ? ShortDuration(day.ScreenSeconds) : "—")
+                : (pct.HasValue ? pct.Value.ToString("P0", CultureInfo.GetCultureInfo("zh-CN")) : "—");
             string heroTip = day.HasData
-                ? $"今日活跃 {MainWindow.FormatDuration(day.ForegroundSeconds)}\n亮屏 {MainWindow.FormatDuration(day.ScreenSeconds)} · 前台 {MainWindow.FormatForegroundDuration(day.RawForegroundSeconds, day.HasLegacyActivity)}"
+                ? $"今日活跃 {MainWindow.FormatDuration(day.ForegroundSeconds)}\n亮屏 {MainWindow.FormatDuration(day.ScreenSeconds)} · 前台 {MainWindow.FormatForegroundDuration(day.RawForegroundSeconds, day.HasLegacyActivity)}" +
+                  (day.VisibilityObservedSeconds > 0 ? $"\n可见 {MainWindow.FormatDuration(day.VisibleSeconds)}" : "")
                 : "开始记录后显示今日统计";
             WidgetForeground.ToolTip = heroTip;
             WidgetPctBadge.ToolTip = heroTip;
             AutomationProperties.SetName(WidgetPctBadge, "活跃时长占亮屏时长 " + WidgetPctText.Text);
             WidgetRawForeground.Text = day.HasData ? "前台 " + (day.HasLegacyActivity ? "≥ " : "") + ShortDuration(day.RawForegroundSeconds) : "前台 —";
-            WidgetChart.MetricLabel = "活跃";
-            WidgetChart.MetricIsLowerBound = false;
-            WidgetChart.SetData(day.ScreenHourly, day.ForegroundHourly, Enumerable.Range(0, 24).Select(h => h.ToString("00")).ToArray(), day.HasData, "开始后显示实际记录");
-            var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.Now, _controller.TimeZoneId).DateTime;
-            WidgetChart.SetCoverage(day.ObservedHourly, day.UnknownHourly,
-                Enumerable.Range(0, 24).Select(h => h > now.Hour).ToArray(),
-                Enumerable.Range(0, 24).Select(h => Math.Clamp(now.TimeOfDay.TotalSeconds - h * 3600, 0, 3600)).ToArray());
-            UpdateAppRows(day.Apps.OrderByDescending(a => a.Seconds).Take(2).ToList(), day.HasLegacyActivity);
+            if (!_controller.WidgetCompact)
+            {
+                WidgetChart.MetricLabel = metricLabel;
+                WidgetChart.MetricIsLowerBound = isForegroundMetric && day.HasLegacyActivity;
+                double[] series = isVisibleMetric ? day.VisibleHourly : isForegroundMetric ? day.RawForegroundHourly : day.ForegroundHourly;
+                WidgetChart.SetData(day.ScreenHourly, series, Enumerable.Range(0, 24).Select(h => h.ToString("00")).ToArray(), hasMetricData, "开始后显示实际记录");
+                var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.Now, _controller.TimeZoneId).DateTime;
+                WidgetChart.SetCoverage(isVisibleMetric ? day.VisibilityObservedHourly : day.ObservedHourly,
+                    isVisibleMetric ? Array.Empty<double>() : day.UnknownHourly,
+                    Enumerable.Range(0, 24).Select(h => h > now.Hour).ToArray(),
+                    Enumerable.Range(0, 24).Select(h => Math.Clamp(now.TimeOfDay.TotalSeconds - h * 3600, 0, 3600)).ToArray());
+                double AppMetricValue(AppUsage a) => isVisibleMetric ? a.VisibleSeconds : isForegroundMetric ? a.ForegroundSeconds : a.Seconds;
+                UpdateAppRows(day.Apps.Where(a => !_controller.IsAppHidden(a.AppId) && AppMetricValue(a) > 0)
+                    .OrderByDescending(AppMetricValue).Take(2).ToList(), day.HasLegacyActivity, metric);
+            }
             bool paused = _controller.IsPaused;
             bool warning = _controller.HasError;
-            WidgetStatus.Text = !_controller.IsRecordingEnabled ? "等待开始" : warning ? "采集异常" : paused ? "已暂停" : _controller.StatusText;
+            WidgetStatus.Text = !_controller.IsRecordingEnabled ? (en ? "Idle" : "等待开始") : warning ? (en ? "Error" : "采集异常") : paused ? (en ? "Paused" : "已暂停") : _controller.StatusText;
             WidgetStatus.ToolTip = _controller.StatusText + "\n" + _controller.CurrentAppName + " · " + _controller.DisplayStateText;
             WidgetStatusDot.Fill = ThemeManager.GetBrush(warning ? "StatusWarning" : paused ? "Secondary" : "StatusGood");
-            WidgetPause.Content = !_controller.IsRecordingEnabled ? "开始" : paused ? "继续" : "暂停";
-            string pauseAction = !_controller.IsRecordingEnabled ? "开始记录" : paused ? "恢复记录" : "暂停记录";
+            WidgetPause.Content = !_controller.IsRecordingEnabled ? LocalizationManager.Get("Btn_Start") : paused ? LocalizationManager.Get("Btn_Resume") : LocalizationManager.Get("Btn_Pause");
+            string pauseAction = !_controller.IsRecordingEnabled ? LocalizationManager.Get("Tray_Start") : paused ? LocalizationManager.Get("Tray_Resume") : LocalizationManager.Get("Tray_Pause");
             WidgetPause.ToolTip = pauseAction;
             AutomationProperties.SetName(WidgetPause, pauseAction);
             WidgetMode.Text = _modeText;
@@ -205,7 +256,19 @@ public partial class WidgetWindow : Window
         }
     }
 
-    private void UpdateAppRows(List<AppUsage> apps, bool hasLegacyActivity)
+    private void ApplyCompactLayout(bool compact)
+    {
+        if (_lastCompact == compact) return;
+        _lastCompact = compact;
+        ChartRow.Height = compact ? new GridLength(0) : new GridLength(56);
+        AppsRow.Height = compact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        WidgetChart.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        WidgetAppsContainer.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        Height = compact ? 168 : 306;
+        if (IsVisible && _placed) ClampPosition();
+    }
+
+    private void UpdateAppRows(List<AppUsage> apps, bool hasLegacyActivity, string metric)
     {
         WidgetEmpty.Visibility = apps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         while (_appRows.Count < apps.Count)
@@ -219,7 +282,9 @@ public partial class WidgetWindow : Window
             var app = apps[i];
             string name = string.IsNullOrWhiteSpace(app.Name) ? "未识别应用" : app.Name;
             row.Name.Text = name; row.Name.Foreground = ThemeManager.GetBrush("Ink"); row.Name.ToolTip = name;
-            row.Duration.Text = ShortDuration(app.Seconds); row.Duration.Foreground = ThemeManager.GetBrush("Muted");
+            double value = metric == "visible" ? app.VisibleSeconds : metric == "foreground" ? app.ForegroundSeconds : app.Seconds;
+            row.Duration.Text = (metric == "foreground" && hasLegacyActivity ? "≥ " : "") + ShortDuration(value);
+            row.Duration.Foreground = ThemeManager.GetBrush("Muted");
             row.Root.ToolTip = name + "\n活跃 " + MainWindow.FormatDuration(app.Seconds) + "\n前台 " + MainWindow.FormatForegroundDuration(app.ForegroundSeconds, hasLegacyActivity) +
                 (hasLegacyActivity ? "\n" + MainWindow.LegacyActivityExplanation : "");
             ImageSource? source = null;
@@ -266,11 +331,24 @@ public partial class WidgetWindow : Window
         var background = new MenuItem { Header = "隐藏窗口，后台记录" }; background.Click += (_, _) => BackgroundRequested?.Invoke();
         _lockedMenu.Click += (_, _) => Safe(() => _controller.WidgetLocked = !_controller.WidgetLocked);
         _pinnedMenu.Click += (_, _) => Safe(() => _controller.WidgetPinned = !_controller.WidgetPinned);
+        _compactMenu.Click += (_, _) => Safe(() => _controller.WidgetCompact = !_controller.WidgetCompact);
+        _metricActiveMenu.Click += (_, _) => Safe(() => _controller.WidgetMetric = "active");
+        _metricForegroundMenu.Click += (_, _) => Safe(() => _controller.WidgetMetric = "foreground");
+        _metricVisibleMenu.Click += (_, _) => Safe(() => _controller.WidgetMetric = "visible");
+        _opacity100Menu.Click += (_, _) => Safe(() => _controller.WidgetOpacity = 1.0);
+        _opacity90Menu.Click += (_, _) => Safe(() => _controller.WidgetOpacity = 0.9);
+        _opacity80Menu.Click += (_, _) => Safe(() => _controller.WidgetOpacity = 0.8);
+        _opacity70Menu.Click += (_, _) => Safe(() => _controller.WidgetOpacity = 0.7);
         _darkMenu.Click += (_, _) => Safe(() => _controller.DarkMode = true);
         _lightMenu.Click += (_, _) => Safe(() => _controller.DarkMode = false);
         _systemThemeMenu.Click += (_, _) => Safe(() => _controller.FollowSystemTheme = true);
         var hide = new MenuItem { Header = "隐藏组件" }; hide.Click += (_, _) => Safe(HideWidget);
-        _menu.Items.Add(open); _menu.Items.Add(details); _menu.Items.Add(new Separator()); _menu.Items.Add(_lockedMenu); _menu.Items.Add(_pinnedMenu);
+        _menu.Items.Add(open); _menu.Items.Add(details); _menu.Items.Add(new Separator());
+        _menu.Items.Add(_lockedMenu); _menu.Items.Add(_pinnedMenu); _menu.Items.Add(_compactMenu);
+        _menu.Items.Add(new Separator());
+        _menu.Items.Add(_metricActiveMenu); _menu.Items.Add(_metricForegroundMenu); _menu.Items.Add(_metricVisibleMenu);
+        _menu.Items.Add(new Separator());
+        _menu.Items.Add(_opacity100Menu); _menu.Items.Add(_opacity90Menu); _menu.Items.Add(_opacity80Menu); _menu.Items.Add(_opacity70Menu);
         _menu.Items.Add(new Separator()); _menu.Items.Add(_systemThemeMenu); _menu.Items.Add(_lightMenu); _menu.Items.Add(_darkMenu);
         _menu.Items.Add(new Separator()); _menu.Items.Add(background); _menu.Items.Add(hide);
         foreach (var item in _menu.Items.OfType<MenuItem>()) item.Style = (Style)FindResource("WidgetMenuItem");
@@ -281,11 +359,33 @@ public partial class WidgetWindow : Window
     {
         _lockedMenu.IsChecked = _controller.WidgetLocked;
         _pinnedMenu.IsChecked = _controller.WidgetPinned;
+        _compactMenu.IsChecked = _controller.WidgetCompact;
+        _metricActiveMenu.IsChecked = _controller.WidgetMetric == "active";
+        _metricForegroundMenu.IsChecked = _controller.WidgetMetric == "foreground";
+        _metricVisibleMenu.IsChecked = _controller.WidgetMetric == "visible";
+        double op = _controller.WidgetOpacity;
+        _opacity100Menu.IsChecked = op >= 0.95;
+        _opacity90Menu.IsChecked = op is >= 0.85 and < 0.95;
+        _opacity80Menu.IsChecked = op is >= 0.75 and < 0.85;
+        _opacity70Menu.IsChecked = op < 0.75;
         _systemThemeMenu.IsChecked = _controller.FollowSystemTheme;
         _darkMenu.IsChecked = !_controller.FollowSystemTheme && _controller.DarkMode;
         _lightMenu.IsChecked = !_controller.FollowSystemTheme && !_controller.DarkMode;
         _menu.Background = ThemeManager.GetBrush("CardBackground"); _menu.Foreground = ThemeManager.GetBrush("Ink"); _menu.BorderBrush = ThemeManager.GetBrush("Line");
         foreach (var item in _menu.Items.OfType<MenuItem>()) { item.Foreground = ThemeManager.GetBrush("Ink"); item.Background = Brushes.Transparent; }
+    }
+
+    private void CycleMetric_Click(object sender, RoutedEventArgs e)
+    {
+        Safe(() =>
+        {
+            _controller.WidgetMetric = _controller.WidgetMetric switch
+            {
+                "active" => "foreground",
+                "foreground" => "visible",
+                _ => "active"
+            };
+        });
     }
 
     private void More_Click(object sender, RoutedEventArgs e)

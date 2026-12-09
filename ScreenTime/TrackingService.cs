@@ -129,6 +129,8 @@ public sealed class TrackingService : IDisposable
     public void SetAppIdleTimeoutMinutes(string appId, int? minutes) => Invoke(t => t.SetAppIdleTimeoutMinutes(appId, minutes));
     public void Flush() => Invoke(t => t.Flush());
     public string? GetApplicationPath(string appId) => _disposed ? null : _tracker?.GetApplicationPath(appId);
+    public (string? Path, string? Aumid) GetApplicationMetadata(string appId) =>
+        _disposed || _tracker == null ? (null, null) : _tracker.GetApplicationMetadata(appId);
 
     // Only the UI thread consumes this queue. Persistence failures leave the head available for retry.
     public void DrainSegments(Action<UsageSegment> consume)
@@ -156,12 +158,16 @@ public sealed class TrackingService : IDisposable
                     _timer?.Stop();
                     try { _tracker?.Dispose(); }
                     finally { _dispatcher.BeginInvokeShutdown(DispatcherPriority.Send); }
-                });
+                }, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(3));
+        }
+        catch (TimeoutException ex)
+        {
+            AppLogger.Warn("TrackingService", "Sampler shutdown invoke timed out.", ex);
         }
         finally
         {
             _disposed = true;
-            _thread.Join();
+            _thread.Join(TimeSpan.FromSeconds(3));
             _ready.Dispose();
         }
     }

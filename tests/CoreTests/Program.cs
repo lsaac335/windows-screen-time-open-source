@@ -36,6 +36,8 @@ try
     Console.WriteLine(NativeTimingSelfTests.Run());
     Console.WriteLine(ActivityEvidenceSelfTests.Run());
     Console.WriteLine(VisibilitySelfTests.Run());
+    Console.WriteLine(PhaseOneChecks.Run());
+    Console.WriteLine(PhaseTwoChecks.Run());
 }
 catch (Exception error)
 {

@@ -1,0 +1,217 @@
+<Window x:Class="ScreenTime.AppDetailsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:ScreenTime"
+        Title="使用详情"
+        Width="680" Height="690" MinWidth="540" MinHeight="460"
+        WindowStyle="None" ResizeMode="CanResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        UseLayoutRounding="True" FontSize="13"
+        TextOptions.TextFormattingMode="Display">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="40" ResizeBorderThickness="6" CornerRadius="10" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme.xaml"/>
+                <ResourceDictionary Source="Caption.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid Background="{DynamicResource GlassBackdrop}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.RowSpan="2" Background="{DynamicResource MainWindowEdgeDepth}" IsHitTestVisible="False"/>
+
+        <!-- Custom Title Bar -->
+        <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource GlassInset}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="CaptionTitle" FontSize="13" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Ink}" VerticalAlignment="Center"
+                           Margin="16,0,12,0" TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
+                <Button Grid.Column="1" Height="40" Style="{StaticResource CaptionCloseButton}"
+                        WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="关闭" Click="Close_Click">
+                    <Path Width="10" Height="10" Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5"
+                          Stroke="{DynamicResource Ink}" StrokeThickness="1"/>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- Content -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer.Resources>
+                <Style TargetType="ScrollBar" BasedOn="{StaticResource GlassScrollBar}"/>
+            </ScrollViewer.Resources>
+            <StackPanel Margin="20,14,20,20">
+                <!-- Hero Header + KPIs -->
+                <Border Style="{StaticResource Card}" CornerRadius="20" Padding="18,16" Margin="0,0,0,12"
+                        Background="{DynamicResource GlassHero}" BorderBrush="{DynamicResource GlassEdge}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="44"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="IconBox" Width="36" Height="36" CornerRadius="10"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="AppNameText" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="RangeText" FontSize="11.5" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" CornerRadius="14" Padding="13,10" BorderThickness="1"
+                                    Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource GlassEdge}">
+                                <StackPanel>
+                                    <TextBlock Text="活跃时长" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
+                                    <TextBlock x:Name="ActiveDurationText" FontSize="20" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AccentText}" Margin="0,3,0,2"
+                                               Typography.NumeralAlignment="Tabular"/>
+                                    <TextBlock Text="已扣除空闲" FontSize="10.5" Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" CornerRadius="14" Padding="13,10" BorderThickness="1"
+                                    Background="{DynamicResource GlassControl}" BorderBrush="{DynamicResource GlassCardEdge}">
+                                <StackPanel>
+                                    <TextBlock Text="前台时长" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
+                                    <TextBlock x:Name="ForegroundDurationText" FontSize="20" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource Ink}" Margin="0,3,0,2"
+                                               Typography.NumeralAlignment="Tabular"/>
+                                    <TextBlock Text="包含空闲时段" FontSize="10.5" Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="4" CornerRadius="14" Padding="13,10" BorderThickness="1"
+                                    Background="{DynamicResource GlassControl}" BorderBrush="{DynamicResource GlassCardEdge}">
+                                <StackPanel>
+                                    <TextBlock Text="可见时长" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
+                                    <TextBlock x:Name="VisibleDurationText" FontSize="20" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource Ink}" Margin="0,3,0,2"
+                                               Typography.NumeralAlignment="Tabular"/>
+                                    <TextBlock x:Name="VisibleCaptionText" FontSize="10.5" Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <TextBlock x:Name="EvidenceText" FontSize="11" Foreground="{DynamicResource Muted}"
+                                   TextWrapping="Wrap" Margin="0,10,0,0"/>
+                        <TextBlock x:Name="LegacyText" FontSize="10.5" Foreground="{DynamicResource Secondary}"
+                                   TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Per-App Rules Card (Category + Daily Soft Limit + Idle Rule + Hide) -->
+                <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,11">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock x:Name="CategoryHeading" Text="应用分类" FontSize="13.5" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="CategoryHint" Text="用于概览分类占比与应用统计筛选，可随时覆盖默认识别。"
+                                           FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" x:Name="CategorySelector" Width="205" Height="32"
+                                      VerticalAlignment="Center" Style="{StaticResource IdleRuleSelector}"
+                                      AutomationProperties.Name="应用分类" SelectionChanged="CategorySelector_SelectionChanged"/>
+                        </Grid>
+
+                        <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,11"/>
+
+                        <Grid Margin="0,0,0,11">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock x:Name="DailyLimitHeading" Text="每日时长软提醒" FontSize="13.5" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="DailyLimitHint" Text="当日活跃时长达到阈值时通过系统托盘温和提醒一次，不会强制关闭应用。"
+                                           FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" x:Name="DailyLimitSelector" Width="205" Height="32"
+                                      VerticalAlignment="Center" Style="{StaticResource IdleRuleSelector}"
+                                      AutomationProperties.Name="每日时长软提醒" SelectionChanged="DailyLimitSelector_SelectionChanged"/>
+                        </Grid>
+
+                        <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,11"/>
+
+                        <Grid Margin="0,0,0,11">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="此应用的空闲规则" FontSize="13.5" FontWeight="SemiBold"/>
+                                <TextBlock Text="仅在启用空闲过滤时生效，只影响之后的记录；始终计时不含后台与锁屏。"
+                                           FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" x:Name="IdleSelector" Width="205" Height="32"
+                                      VerticalAlignment="Center" Style="{StaticResource IdleRuleSelector}"
+                                      AutomationProperties.Name="此应用的空闲规则" SelectionChanged="IdleSelector_SelectionChanged"/>
+                        </Grid>
+
+                        <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,10"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock x:Name="HideAppHeading" Text="在统计榜单中隐藏此应用" FontSize="13" FontWeight="Medium"/>
+                                <TextBlock x:Name="HideAppHint" Text="隐藏后不出现在排行与分类占比中，但原始记录完整保留，可随时在设置恢复。"
+                                           FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <CheckBox Grid.Column="1" x:Name="HideAppCheck" VerticalAlignment="Center"
+                                      Checked="HideApp_Changed" Unchecked="HideApp_Changed"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Day Hourly Chart Card -->
+                <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock x:Name="DayChartHeading" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <StackPanel x:Name="DayChartContainer">
+                            <local:UsageChart x:Name="DayChart" Height="138" ForegroundOnly="True"/>
+                            <Button x:Name="DayDetailsButton" Content="数据明细" Style="{StaticResource RoundButton}"
+                                    Padding="10,4" HorizontalAlignment="Right" Margin="0,5,0,0" Click="DayDetails_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="DayExpiredText" Text="该日期的小时明细已过保留期，仍可查看每日汇总。"
+                                   FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"
+                                   Margin="0,12,0,12" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- 7-Day Trend Chart Card -->
+                <Border Style="{StaticResource Card}" Padding="16,14">
+                    <StackPanel>
+                        <TextBlock x:Name="WeekChartHeading" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <local:UsageChart x:Name="WeekChart" Height="126" ForegroundOnly="True"/>
+                        <Button x:Name="WeekDetailsButton" Content="数据明细" Style="{StaticResource RoundButton}"
+                                Padding="10,4" HorizontalAlignment="Right" Margin="0,5,0,0" Click="WeekDetails_Click"/>
+                        <TextBlock Text="前台时长包含空闲；活跃时长按记录时的空闲规则估算。灰纹为未记录/部分记录，浅底为未来时间。"
+                                   FontSize="11" Foreground="{DynamicResource Secondary}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Window>

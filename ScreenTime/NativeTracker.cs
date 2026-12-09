@@ -25,6 +25,9 @@ public sealed class NativeTracker : IDisposable
     private readonly NativeMethods.WinEventDelegate _foregroundCallback;
     private readonly Dictionary<string, AppIdentity> _identities = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _applicationPaths = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _applicationAumids = new(StringComparer.Ordinal);
+    private readonly Dictionary<uint, string> _processNameSnapshot = new();
+    private long _processSnapshotStamp;
     private readonly Dictionary<string, int> _idleOverrides = new(StringComparer.OrdinalIgnoreCase);
     private readonly ForegroundEventClock _eventClock = new(Stopwatch.Frequency);
     private readonly Queue<(IntPtr Window, uint Time)> _foregroundEvents = new();
@@ -130,12 +133,20 @@ public sealed class NativeTracker : IDisposable
         $"foregroundDelayMs={LastForegroundEventDelayMilliseconds?.ToString("F1") ?? "unknown"}; " +
         $"lateEvents={_lateEventCount}; timing={TimingDiagnostic}; media={_media?.Status ?? "off"}; mediaMatched={_mediaMatched}; gamepad={_gamepad.Status}; visibility={_visibility?.Status ?? "off"}; visibilitySamples={_visibility?.Samples ?? 0}";
 
-    /// <summary>For local icon extraction only. Paths are never added to usage segments or files.</summary>
+    /// <summary>For local icon extraction only. Paths/AUMIDs are never added to usage segments or files.</summary>
     public string? GetApplicationPath(string appId)
     {
         if (appId == "system-desktop")
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
         return _applicationPaths.TryGetValue(appId, out string? path) ? path : null;
+    }
+
+    /// <summary>Returns local-only executable path and AUMID for asynchronous icon extraction.</summary>
+    public (string? Path, string? Aumid) GetApplicationMetadata(string appId)
+    {
+        string? path = GetApplicationPath(appId);
+        string? aumid = _applicationAumids.TryGetValue(appId, out string? value) ? value : null;
+        return (path, aumid);
     }
 
     public NativeTracker(IntPtr hwnd, bool idleFilterEnabled = true, int idleTimeoutMinutes = 5,
@@ -583,6 +594,11 @@ public sealed class NativeTracker : IDisposable
                 StateChanged?.Invoke();
             }
           }
+          else if (message == 0x0016 && wParam != IntPtr.Zero) // WM_ENDSESSION
+          {
+            Commit();
+            AppLogger.Info("NativeTracker", "Committed final segment on WM_ENDSESSION.");
+          }
           else if (message == 0x02B1 && lParam.ToInt64() == _sessionId) // WM_WTSSESSION_CHANGE
           {
             Commit();
@@ -644,20 +660,26 @@ public sealed class NativeTracker : IDisposable
         (string? path, string? aumid) = TryProcessMetadata(processId);
         _foregroundPath = path;
         _foregroundAumid = aumid;
-        string processName;
-        try
+        string? processName = null;
+        if (path != null)
         {
-            if (path == null)
+            processName = Path.GetFileNameWithoutExtension(path);
+        }
+        else
+        {
+            try
             {
                 using var process = Process.GetProcessById((int)processId);
                 processName = process.ProcessName;
             }
-            else processName = Path.GetFileNameWithoutExtension(path);
+            catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is Win32Exception)
+            {
+                // Elevated processes (UIPI) can reject OpenProcess/Process.GetProcessById under asInvoker;
+                // Toolhelp32 process snapshot exposes only PID and executable filename without elevation.
+                processName = TryProcessNameFromSnapshot(processId);
+            }
         }
-        catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is Win32Exception)
-        {
-            return UnknownApp;
-        }
+        if (string.IsNullOrWhiteSpace(processName)) return UnknownApp;
 
         if ((processName.Equals("explorer", StringComparison.OrdinalIgnoreCase) &&
              windowClass != "CabinetWClass" && windowClass != "ExploreWClass") ||
@@ -665,13 +687,19 @@ public sealed class NativeTracker : IDisposable
             processName.Equals("ShellExperienceHost", StringComparison.OrdinalIgnoreCase))
             return new("system-desktop", "系统 / 桌面");
 
-        string cacheKey = path ?? "process:" + processName;
+        string cacheKey = path ?? (!string.IsNullOrWhiteSpace(aumid) ? "aumid:" + aumid : "process:" + processName);
         if (_identities.TryGetValue(cacheKey, out AppIdentity? cached))
         {
             if (path != null) _applicationPaths[cached.Id] = path;
+            if (!string.IsNullOrWhiteSpace(aumid)) _applicationAumids[cached.Id] = aumid;
             return cached;
         }
         string name = FriendlyName(processName);
+        if (name == processName && !string.IsNullOrWhiteSpace(aumid))
+        {
+            string? shellName = TryShellDisplayName(aumid);
+            if (!string.IsNullOrWhiteSpace(shellName)) name = shellName;
+        }
         if (path != null && name == processName)
         {
             try
@@ -693,7 +721,9 @@ public sealed class NativeTracker : IDisposable
         if (_identities.Count > 256) _identities.Clear();
         _identities[cacheKey] = resolved;
         if (_applicationPaths.Count > 512) _applicationPaths.Clear();
+        if (_applicationAumids.Count > 512) _applicationAumids.Clear();
         if (path != null) _applicationPaths[id] = path;
+        if (!string.IsNullOrWhiteSpace(aumid)) _applicationAumids[id] = aumid;
         return resolved;
     }
 
@@ -708,9 +738,14 @@ public sealed class NativeTracker : IDisposable
         "brave" => "Brave",
         "arc" => "Arc",
         "wechat" or "weixin" => "微信",
+        "wxwork" => "企业微信",
         "qq" => "QQ",
         "dingtalk" => "钉钉",
         "feishu" or "lark" => "飞书",
+        "wemeetapp" => "腾讯会议",
+        "ms-teams" => "Microsoft Teams",
+        "slack" => "Slack",
+        "zoom" => "Zoom",
         "telegram" => "Telegram",
         "discord" => "Discord",
         "code" => "Visual Studio Code",
@@ -719,33 +754,99 @@ public sealed class NativeTracker : IDisposable
         "pycharm64" => "PyCharm",
         "rider64" => "Rider",
         "webstorm64" => "WebStorm",
+        "goland64" => "GoLand",
         "datagrip64" => "DataGrip",
+        "studio64" => "Android Studio",
         "cursor" => "Cursor",
+        "zed" => "Zed",
         "notepad" => "记事本",
         "obsidian" => "Obsidian",
         "notion" => "Notion",
-        "wps" => "WPS Office",
+        "typora" => "Typora",
+        "wps" or "wpsoffice" => "WPS Office",
+        "et" => "WPS 表格",
+        "wpp" => "WPS 演示",
         "winword" => "Microsoft Word",
         "excel" => "Microsoft Excel",
         "powerpnt" => "Microsoft PowerPoint",
         "figma" => "Figma",
         "photoshop" => "Adobe Photoshop",
+        "blender" => "Blender",
+        "jianyingpro" => "剪映",
+        "obs64" => "OBS Studio",
         "windowsterminal" => "Windows 终端",
         "powershell" or "pwsh" => "PowerShell",
         "cmd" => "命令提示符",
         "explorer" => "文件资源管理器",
         "taskmgr" => "任务管理器",
+        "regedit" => "注册表编辑器",
+        "mmc" => "Microsoft 管理控制台",
+        "calculatorapp" => "计算器",
+        "photos" or "photosapp" => "照片",
+        "snippingtool" or "screenclippinghost" => "截图工具",
+        "winstore.app" => "Microsoft Store",
         "codex" => "Codex",
         "systemsettings" => "Windows 设置",
         "steam" or "steamwebhelper" => "Steam",
         "bilibili" => "哔哩哔哩",
-        "cloudmusic" => "网易云音乐",
+        "douyin" => "抖音",
+        "cloudmusic" or "neteasecloudmusic" => "网易云音乐",
         "qqmusic" => "QQ 音乐",
         "spotify" => "Spotify",
         "potplayermini64" or "potplayermini" => "PotPlayer",
         "vlc" => "VLC",
         _ => processName
     };
+
+    private string? TryProcessNameFromSnapshot(uint processId)
+    {
+        long now = Stopwatch.GetTimestamp();
+        if ((now - _processSnapshotStamp) / (double)Stopwatch.Frequency >= 2.0 || !_processNameSnapshot.ContainsKey(processId))
+        {
+            _processNameSnapshot.Clear();
+            _processSnapshotStamp = now;
+            IntPtr snapshot = NativeMethods.CreateToolhelp32Snapshot(0x00000002, 0);
+            if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return null;
+            try
+            {
+                var entry = new NativeMethods.ProcessEntry32W { Size = (uint)Marshal.SizeOf<NativeMethods.ProcessEntry32W>() };
+                if (NativeMethods.Process32FirstW(snapshot, ref entry))
+                {
+                    do
+                    {
+                        if (!string.IsNullOrWhiteSpace(entry.ExeFile))
+                            _processNameSnapshot[entry.ProcessId] = Path.GetFileNameWithoutExtension(entry.ExeFile);
+                    } while (NativeMethods.Process32NextW(snapshot, ref entry));
+                }
+            }
+            finally { NativeMethods.CloseHandle(snapshot); }
+        }
+        return _processNameSnapshot.TryGetValue(processId, out string? name) ? name : null;
+    }
+
+    private static string? TryShellDisplayName(string aumid)
+    {
+        NativeMethods.IShellItem? item = null;
+        IntPtr pszName = IntPtr.Zero;
+        try
+        {
+            Guid iid = typeof(NativeMethods.IShellItem).GUID;
+            if (NativeMethods.SHCreateItemFromParsingName(@"shell:AppsFolder\" + aumid, IntPtr.Zero, ref iid, out item) != 0 || item == null)
+                return null;
+            if (item.GetDisplayName(0 /* SIGDN_NORMALDISPLAY */, out pszName) != 0 || pszName == IntPtr.Zero)
+                return null;
+            return Marshal.PtrToStringUni(pszName)?.Trim();
+        }
+        catch (Exception ex) when (ex is COMException or ExternalException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (pszName != IntPtr.Zero) Marshal.FreeCoTaskMem(pszName);
+            if (item != null) Marshal.ReleaseComObject(item);
+        }
+    }
 
     private static (string? Path, string? Aumid) TryProcessMetadata(uint processId)
     {
@@ -807,6 +908,8 @@ public sealed class NativeTracker : IDisposable
             if (!_source.IsDisposed) _source.RemoveHook(WindowMessage);
             _identities.Clear();
             _applicationPaths.Clear();
+            _applicationAumids.Clear();
+            _processNameSnapshot.Clear();
         }
     }
 
@@ -872,4 +975,44 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool UnhookWinEvent(IntPtr hook);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct ProcessEntry32W
+    {
+        internal uint Size;
+        internal uint Usage;
+        internal uint ProcessId;
+        internal IntPtr DefaultHeapId;
+        internal uint ModuleId;
+        internal uint Threads;
+        internal uint ParentProcessId;
+        internal int PriClassBase;
+        internal uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        internal string ExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry32W entry);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry32W entry);
+
+    [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IShellItem
+    {
+        [PreserveSig] int BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+        [PreserveSig] int GetParent(out IShellItem ppsi);
+        [PreserveSig] int GetDisplayName(uint sigdnName, out IntPtr ppszName);
+        [PreserveSig] int GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+        [PreserveSig] int Compare(IShellItem psi, uint hint, out int piOrder);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    internal static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, out IShellItem? ppv);
 }

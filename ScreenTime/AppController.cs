@@ -10,22 +10,32 @@ namespace ScreenTime;
 
 public sealed class AppController : IAppController, IDisposable
 {
-    private readonly UsageStore _store;
+    private UsageStore _store;
     private readonly AppSettings _settings;
     private readonly string _settingsPath;
+    private readonly bool _quarantineCorruptFiles;
+    private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _iconNotifyTimer;
     private readonly SystemThemeMonitor _systemTheme;
+    private readonly AppIconResolver _iconResolver;
+    private readonly WellnessReminderService _wellness = new();
     internal SystemThemeMonitor SystemTheme => _systemTheme;
     private TrackingService? _tracker;
     private bool _attached;
     private string? _error;
+    private string? _settingsWarning;
     private int _ticks;
     private bool _disposed;
     private bool _exiting;
+    private bool _silentShutdown;
     private readonly Dictionary<string, System.Windows.Media.ImageSource?> _icons = new();
     private readonly Dictionary<string, long> _missingIcons = new(StringComparer.Ordinal);
     private string? _lastStatusSignature;
+    private long _lastRuntimeStatusWriteTick;
     public event Action? Updated;
+    public event Action? IconsUpdated;
+    public event Action<WellnessReminderService.ReminderNotification>? ReminderTriggered;
     public event Action? ExitRequested;
     public bool IsRecordingEnabled => _settings.RecordingEnabled;
     public bool IsPaused => !_settings.RecordingEnabled || _settings.Paused;
@@ -33,6 +43,18 @@ public sealed class AppController : IAppController, IDisposable
     public string StatusText => _error != null ? "采集异常 · " + _error : !_settings.RecordingEnabled ? "尚未开始记录" : _tracker?.StatusText ?? "正在初始化";
     public string CurrentAppName => _tracker?.CurrentAppName ?? "等待开始记录";
     public string DisplayStateText => _tracker?.DisplayStateText ?? "尚未采集";
+    public bool AutoStartNeedsRepair => AutoStartManager.GetState() == AutoStartManager.RegistrationState.EnabledOtherPath;
+    public string? StartupNotice
+    {
+        get
+        {
+            var notices = new List<string>();
+            if (!string.IsNullOrWhiteSpace(_settingsWarning)) notices.Add(_settingsWarning);
+            foreach (string warning in _store.Warnings) notices.Add(warning);
+            if (AutoStartNeedsRepair) notices.Add("检测到开机自启指向旧程序路径，请在设置中重新勾选“开机自启”以更新路径。");
+            return notices.Count == 0 ? null : string.Join(" ", notices);
+        }
+    }
     public string DataDirectory => _store.DataDirectory;
     public string TimeZoneId => _store.TimeZoneId;
     public DateTime Today => TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, TimeZoneId).Date;
@@ -232,6 +254,174 @@ public sealed class AppController : IAppController, IDisposable
             SaveWidgetPreference(() => _settings.WidgetLocked = value, () => _settings.WidgetLocked = previous);
         }
     }
+    public double WidgetOpacity
+    {
+        get => _settings.WidgetOpacity;
+        set
+        {
+            double clamped = Math.Clamp(double.IsFinite(value) ? value : 1.0, 0.5, 1.0);
+            if (Math.Abs(_settings.WidgetOpacity - clamped) < 0.005) return;
+            double previous = _settings.WidgetOpacity;
+            SaveWidgetPreference(() => _settings.WidgetOpacity = clamped, () => _settings.WidgetOpacity = previous);
+        }
+    }
+    public bool WidgetCompact
+    {
+        get => _settings.WidgetCompact;
+        set
+        {
+            if (_settings.WidgetCompact == value) return;
+            bool previous = _settings.WidgetCompact;
+            SaveWidgetPreference(() => _settings.WidgetCompact = value, () => _settings.WidgetCompact = previous);
+        }
+    }
+    public string WidgetMetric
+    {
+        get => _settings.WidgetMetric;
+        set
+        {
+            if (!AppSettings.IsValidWidgetMetric(value) || _settings.WidgetMetric == value) return;
+            string previous = _settings.WidgetMetric;
+            SaveWidgetPreference(() => _settings.WidgetMetric = value, () => _settings.WidgetMetric = previous);
+        }
+    }
+    public string Language
+    {
+        get => _settings.Language;
+        set
+        {
+            if (!AppSettings.IsValidLanguage(value) || string.Equals(_settings.Language, value, StringComparison.OrdinalIgnoreCase)) return;
+            string previous = _settings.Language;
+            _settings.Language = value;
+            try { _settings.Save(_settingsPath); }
+            catch { _settings.Language = previous; throw; }
+            LocalizationManager.SetLanguage(value);
+            Updated?.Invoke();
+        }
+    }
+    public bool BreakReminderEnabled
+    {
+        get => _settings.BreakReminderEnabled;
+        set
+        {
+            if (_settings.BreakReminderEnabled == value) return;
+            bool previous = _settings.BreakReminderEnabled;
+            _settings.BreakReminderEnabled = value;
+            try { _settings.Save(_settingsPath); }
+            catch { _settings.BreakReminderEnabled = previous; throw; }
+            if (!value) _wellness.ResetBreakCounter();
+            Updated?.Invoke();
+        }
+    }
+    public int BreakReminderMinutes
+    {
+        get => _settings.BreakReminderMinutes;
+        set
+        {
+            if (!AppSettings.IsValidBreakReminderMinutes(value)) throw new ArgumentOutOfRangeException(nameof(value));
+            if (_settings.BreakReminderMinutes == value) return;
+            int previous = _settings.BreakReminderMinutes;
+            _settings.BreakReminderMinutes = value;
+            try { _settings.Save(_settingsPath); }
+            catch { _settings.BreakReminderMinutes = previous; throw; }
+            Updated?.Invoke();
+        }
+    }
+    public int? GetAppDailyLimitMinutes(string appId) =>
+        !string.IsNullOrWhiteSpace(appId) && _settings.AppDailyLimitMinutes.TryGetValue(appId, out int minutes) ? minutes : null;
+    public void SetAppDailyLimitMinutes(string appId, int? minutes)
+    {
+        if (string.IsNullOrWhiteSpace(appId)) throw new ArgumentException("应用标识不能为空。", nameof(appId));
+        if (minutes.HasValue && (minutes.Value < 15 || minutes.Value > 720)) throw new ArgumentOutOfRangeException(nameof(minutes));
+        int? previous = GetAppDailyLimitMinutes(appId);
+        if (minutes == previous) return;
+        void Assign(int? value)
+        {
+            if (value.HasValue) _settings.AppDailyLimitMinutes[appId] = value.Value;
+            else _settings.AppDailyLimitMinutes.Remove(appId);
+        }
+        Assign(minutes);
+        try { _settings.Save(_settingsPath); }
+        catch { Assign(previous); throw; }
+        Updated?.Invoke();
+    }
+    public string GetAppCategory(string appId, string? appName) =>
+        AppCategoryCatalog.Resolve(appId, appName, _settings.AppCategoryOverrides);
+    public string? GetAppCategoryOverride(string appId) =>
+        !string.IsNullOrWhiteSpace(appId) && _settings.AppCategoryOverrides.TryGetValue(appId, out string? cat) ? cat : null;
+    public void SetAppCategoryOverride(string appId, string? categoryId)
+    {
+        if (string.IsNullOrWhiteSpace(appId)) throw new ArgumentException("应用标识不能为空。", nameof(appId));
+        if (categoryId != null && !AppCategoryCatalog.IsValidCategory(categoryId)) throw new ArgumentOutOfRangeException(nameof(categoryId));
+        string? previous = GetAppCategoryOverride(appId);
+        if (string.Equals(previous, categoryId, StringComparison.OrdinalIgnoreCase)) return;
+        void Assign(string? value)
+        {
+            if (!string.IsNullOrEmpty(value)) _settings.AppCategoryOverrides[appId] = value;
+            else _settings.AppCategoryOverrides.Remove(appId);
+        }
+        Assign(categoryId);
+        try { _settings.Save(_settingsPath); }
+        catch { Assign(previous); throw; }
+        Updated?.Invoke();
+    }
+    public bool IsAppHidden(string appId) =>
+        !string.IsNullOrWhiteSpace(appId) && _settings.HiddenAppIds.Contains(appId);
+    public void SetAppHidden(string appId, bool hidden)
+    {
+        if (string.IsNullOrWhiteSpace(appId)) throw new ArgumentException("应用标识不能为空。", nameof(appId));
+        bool wasHidden = _settings.HiddenAppIds.Contains(appId);
+        if (wasHidden == hidden) return;
+        if (hidden) _settings.HiddenAppIds.Add(appId);
+        else _settings.HiddenAppIds.Remove(appId);
+        try { _settings.Save(_settingsPath); }
+        catch
+        {
+            if (wasHidden) _settings.HiddenAppIds.Add(appId);
+            else _settings.HiddenAppIds.Remove(appId);
+            throw;
+        }
+        Updated?.Invoke();
+    }
+    public int HiddenAppCount => _settings.HiddenAppIds.Count;
+    public void ClearHiddenApps()
+    {
+        if (_settings.HiddenAppIds.Count == 0) return;
+        var backup = _settings.HiddenAppIds.ToArray();
+        _settings.HiddenAppIds.Clear();
+        try { _settings.Save(_settingsPath); }
+        catch
+        {
+            foreach (string id in backup) _settings.HiddenAppIds.Add(id);
+            throw;
+        }
+        Updated?.Invoke();
+    }
+    public int DetailRetentionDays => _settings.DetailRetentionDays;
+    public int SummaryRetentionDays => _settings.SummaryRetentionDays;
+    public void SetRetentionPolicy(int detailDays, int summaryDays)
+    {
+        if (!AppSettings.IsValidDetailRetentionDays(detailDays)) throw new ArgumentOutOfRangeException(nameof(detailDays));
+        if (!AppSettings.IsValidSummaryRetentionDays(summaryDays)) throw new ArgumentOutOfRangeException(nameof(summaryDays));
+        if (summaryDays != 0 && summaryDays < detailDays) summaryDays = detailDays;
+        if (_settings.DetailRetentionDays == detailDays && _settings.SummaryRetentionDays == summaryDays) return;
+        int prevDetail = _settings.DetailRetentionDays, prevSummary = _settings.SummaryRetentionDays;
+        _settings.DetailRetentionDays = detailDays;
+        _settings.SummaryRetentionDays = summaryDays;
+        try
+        {
+            _settings.Save(_settingsPath);
+            _store.SetRetentionPolicy(detailDays, summaryDays);
+        }
+        catch
+        {
+            _settings.DetailRetentionDays = prevDetail;
+            _settings.SummaryRetentionDays = prevSummary;
+            _store.SetRetentionPolicy(prevDetail, prevSummary);
+            throw;
+        }
+        Updated?.Invoke();
+    }
     public double? WidgetLeft => _settings.WidgetLeft;
     public double? WidgetTop => _settings.WidgetTop;
     public double? WindowWidth => _settings.WindowWidth;
@@ -266,15 +456,28 @@ public sealed class AppController : IAppController, IDisposable
         Updated?.Invoke();
     }
 
-    public AppController(string dataDirectory, bool autoStart = false, bool forceWidget = false, Func<bool>? systemThemeReader = null)
+    public AppController(string dataDirectory, bool autoStart = false, bool forceWidget = false, Func<bool>? systemThemeReader = null, bool quarantineCorruptFiles = true)
     {
         Directory.CreateDirectory(dataDirectory);
+        AppLogger.Initialize(dataDirectory);
+        _quarantineCorruptFiles = quarantineCorruptFiles;
+        _dispatcher = Dispatcher.CurrentDispatcher;
         _settingsPath = Path.Combine(dataDirectory, "settings.json");
-        _settings = AppSettings.Load(_settingsPath);
+        _settings = quarantineCorruptFiles
+            ? AppSettings.LoadOrQuarantine(_settingsPath, out _settingsWarning)
+            : AppSettings.Load(_settingsPath);
+        LocalizationManager.SetLanguage(_settings.Language);
         _settings.PrepareForLaunch(autoStart, forceWidget);
-        _store = new UsageStore(dataDirectory);
+        _store = new UsageStore(dataDirectory, quarantineCorruptFiles, _settings.DetailRetentionDays, _settings.SummaryRetentionDays);
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += OnTick;
+        _iconNotifyTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
+        _iconNotifyTimer.Tick += (_, _) =>
+        {
+            _iconNotifyTimer.Stop();
+            if (!_disposed) IconsUpdated?.Invoke();
+        };
+        _iconResolver = new AppIconResolver(dataDirectory, OnIconResolved);
         _systemTheme = new SystemThemeMonitor(systemThemeReader);
         _systemTheme.Changed += SystemAppearanceChanged;
     }
@@ -339,14 +542,34 @@ public sealed class AppController : IAppController, IDisposable
                 _store.Save();
                 if (_ticks % 3600 == 0) _store.Prune();
             }
+            if (_settings.BreakReminderEnabled || _settings.AppDailyLimitMinutes.Count > 0)
+            {
+                bool activeNow = IsRecordingEnabled && !IsPaused && _tracker != null && !_tracker.IsIdle &&
+                    StatusText.StartsWith("正在记录", StringComparison.Ordinal) ||
+                    (IsRecordingEnabled && !IsPaused && StatusText.StartsWith("记录中 · ", StringComparison.Ordinal) && !StatusText.Contains("锁屏", StringComparison.Ordinal));
+                DaySummary? todaySummary = _settings.AppDailyLimitMinutes.Count > 0 && _ticks % 10 == 0 ? _store.GetDay(Today) : null;
+                foreach (var note in _wellness.Evaluate(1.0, activeNow, Today, _settings.BreakReminderEnabled,
+                    _settings.BreakReminderMinutes, _settings.AppDailyLimitMinutes, todaySummary, LocalizationManager.IsEnglish))
+                {
+                    ReminderTriggered?.Invoke(note);
+                }
+            }
             string signature = $"{StatusText}|{CurrentAppName}|{DisplayStateText}|{IsPaused}|{HasError}|{DarkMode}";
-            if (signature != _lastStatusSignature || _ticks % 60 == 0)
+            long nowTick = Environment.TickCount64;
+            bool statusChanged = signature != _lastStatusSignature;
+            bool forceStatusWrite = _error != null && statusChanged;
+            if (forceStatusWrite || (statusChanged && nowTick - _lastRuntimeStatusWriteTick >= 30_000) || _ticks % 60 == 0)
             {
                 _lastStatusSignature = signature;
+                _lastRuntimeStatusWriteTick = nowTick;
                 WriteRuntimeStatus();
             }
         }
-        catch (Exception ex) { _error = ex.Message; }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            AppLogger.Error("AppController", "Tick persistence/status update failed.", ex);
+        }
         if (_ticks % 5 == 0 || _error != null) Updated?.Invoke();
     }
 
@@ -385,8 +608,8 @@ public sealed class AppController : IAppController, IDisposable
             CurrentApp = CurrentAppName, Native = _tracker?.DiagnosticText,
             TimeZone = TimeZoneId
         };
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(path + ".tmp", path, true);
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, new JsonSerializerOptions { WriteIndented = true });
+        AtomicFile.WriteAllBytes(path, bytes, writeThrough: false, maxAttempts: 2);
     }
 
     public void Refresh()
@@ -397,68 +620,44 @@ public sealed class AppController : IAppController, IDisposable
     }
     public DaySummary GetDay(DateTime date) => _store.GetDay(date);
     public List<DaySummary> GetWeek(DateTime end) => _store.GetWeek(end);
+    public List<DaySummary> GetRange(DateTime start, DateTime end) => _store.GetRange(start, end);
     public System.Windows.Media.ImageSource? GetAppIcon(string appId)
     {
+        if (string.IsNullOrWhiteSpace(appId)) return null;
         if (_icons.TryGetValue(appId, out var cached)) return cached;
         long nowTick = Environment.TickCount64;
         if (_missingIcons.TryGetValue(appId, out long missedAt) && nowTick - missedAt < 60_000) return null;
-        var directory = Path.Combine(DataDirectory, "icons");
-        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(appId))).Substring(0, 24);
-        var file = Path.Combine(directory, key + ".png");
-        System.Windows.Media.Imaging.BitmapSource? source = null;
-        try
+
+        // Enqueue background icon extraction (disk PNG cache -> UWP shell icon -> Win32 exe icon)
+        // so UI rendering never blocks on file or shell I/O.
+        var (path, aumid) = _tracker?.GetApplicationMetadata(appId) ?? (null, null);
+        if (path == null && appId == "system-desktop")
+            path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        _iconResolver.Enqueue(appId, path, aumid);
+        return null;
+    }
+
+    private void OnIconResolved(string appId, System.Windows.Media.ImageSource? source)
+    {
+        if (_disposed || _dispatcher.HasShutdownStarted) return;
+        _dispatcher.BeginInvoke(new Action(() =>
         {
-            if (File.Exists(file))
+            if (_disposed) return;
+            if (source != null)
             {
-                var image = new System.Windows.Media.Imaging.BitmapImage();
-                image.BeginInit();
-                image.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                image.DecodePixelWidth = 32;
-                image.UriSource = new Uri(file);
-                image.EndInit();
-                image.Freeze();
-                source = image;
+                _missingIcons.Remove(appId);
+                if (_icons.Count >= 64) _icons.Remove(_icons.Keys.First());
+                _icons[appId] = source;
+                if (!_iconNotifyTimer.IsEnabled) _iconNotifyTimer.Start();
             }
             else
             {
-                var path = _tracker?.GetApplicationPath(appId);
-                if (path != null && File.Exists(path))
-                {
-                    using var icon = System.Drawing.Icon.ExtractAssociatedIcon(path);
-                    if (icon != null)
-                    {
-                        source = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(icon.Handle, System.Windows.Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromWidthAndHeight(32, 32));
-                        source.Freeze();
-                        try
-                        {
-                            Directory.CreateDirectory(directory);
-                            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(source));
-                            using var stream = File.Create(file);
-                            encoder.Save(stream);
-                        }
-                        catch (IOException) { }
-                        catch (UnauthorizedAccessException) { }
-                    }
-                }
+                if (_missingIcons.Count >= 128) _missingIcons.Clear();
+                _missingIcons[appId] = Environment.TickCount64;
             }
-        }
-        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is System.ComponentModel.Win32Exception || ex is NotSupportedException) { }
-        // Briefly cache misses (60s) to avoid repeated disk/hash lookups every 5s tick.
-        if (source != null)
-        {
-            _missingIcons.Remove(appId);
-            // Views retain the icons they currently display; cap only the shared lookup cache.
-            if (_icons.Count >= 64) _icons.Remove(_icons.Keys.First());
-            _icons[appId] = source;
-        }
-        else
-        {
-            if (_missingIcons.Count >= 128) _missingIcons.Clear();
-            _missingIcons[appId] = nowTick;
-        }
-        return source;
+        }), DispatcherPriority.Background);
     }
+
     public void TrimViewCaches()
     {
         _store.TrimCache(1);
@@ -469,13 +668,31 @@ public sealed class AppController : IAppController, IDisposable
     {
         _icons.Clear();
         _missingIcons.Clear();
-        var directory = Path.Combine(DataDirectory, "icons");
-        if (Directory.Exists(directory)) foreach (var file in Directory.EnumerateFiles(directory, "*.png")) File.Delete(file);
+        _iconResolver.ClearDiskCache();
     }
     public void ExportCsv(string path, DateTime from, DateTime to)
     {
         FlushRequired();
         _store.ExportCsv(path, from, to);
+    }
+    public void ExportDiagnostics(string zipPath)
+    {
+        try { WriteRuntimeStatus(); } catch (Exception ex) { AppLogger.Warn("Diagnostics", "Status snapshot refresh failed before export.", ex); }
+        AppLogger.ExportDiagnosticsZip(DataDirectory, zipPath);
+    }
+    public DataBackupService.BackupResult CreateBackup(string zipPath)
+    {
+        FlushRequired();
+        _settings.Save(_settingsPath);
+        return DataBackupService.CreateBackupZip(DataDirectory, zipPath);
+    }
+    public DataBackupService.RestoreResult RestoreBackup(string zipPath)
+    {
+        FlushRequired();
+        var result = DataBackupService.RestoreBackupZip(zipPath, DataDirectory);
+        _store = new UsageStore(DataDirectory, _quarantineCorruptFiles, _settings.DetailRetentionDays, _settings.SummaryRetentionDays);
+        Updated?.Invoke();
+        return result;
     }
     private void DrainTracking() { _tracker?.DrainSegments(_store.Add); _tracker?.DrainVisible(_store.AddVisible); }
     private void FlushRequired() { _tracker?.Flush(); DrainTracking(); _store.Save(); }
@@ -502,20 +719,33 @@ public sealed class AppController : IAppController, IDisposable
         try { FlushRequired(); _settings.Save(_settingsPath); }
         catch (Exception ex)
         {
-            var result = System.Windows.MessageBox.Show("最后一段记录保存失败：\n" + ex.Message + "\n\n仍然退出？", "屏幕时间", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
-            if (result != System.Windows.MessageBoxResult.Yes) return;
+            var owner = System.Windows.Application.Current?.MainWindow;
+            bool proceed = ThemedDialog.Confirm(owner, LocalizationManager.Get("App_Name"),
+                "最后一段记录保存失败：\n" + ex.Message + "\n\n仍然退出？",
+                confirmText: "仍然退出", cancelText: "取消", danger: true);
+            if (!proceed) return;
         }
         _exiting = true;
         Dispose();
         ExitRequested?.Invoke();
     }
+    public void ShutdownSilently()
+    {
+        _silentShutdown = true;
+        _exiting = true;
+        AppLogger.Info("AppController", "Silent shutdown started.");
+        Dispose();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _timer.Stop();
+        _iconNotifyTimer.Stop();
         _systemTheme.Changed -= SystemAppearanceChanged;
         _systemTheme.Dispose();
+        _iconResolver.Dispose();
         Exception? failure = null;
         try { _tracker?.Dispose(); }
         catch (Exception ex) { failure = ex; }
@@ -524,7 +754,10 @@ public sealed class AppController : IAppController, IDisposable
         if (failure != null)
         {
             _error = failure.Message;
-            System.Windows.MessageBox.Show("退出时未能保存最后一段记录：\n" + failure.Message + "\n\n此前保存的数据仍在 data 文件夹中。", "保存未完成", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+            AppLogger.Error("AppController", "Failed to save final records on dispose.", failure);
+            if (!_silentShutdown && System.Windows.Application.Current != null)
+                ThemedDialog.ShowWarning(System.Windows.Application.Current.MainWindow, "保存未完成",
+                    "退出时未能保存最后一段记录：\n" + failure.Message + "\n\n此前保存的数据仍在 data 文件夹中。");
         }
     }
 }

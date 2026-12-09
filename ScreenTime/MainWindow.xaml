@@ -84,7 +84,7 @@
                         <Border Width="2.5" Height="8" CornerRadius="1.2" Background="White" VerticalAlignment="Bottom"/>
                     </StackPanel>
                 </Border>
-                <TextBlock Text="屏幕时间" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="BrandTitleText" Text="屏幕时间" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
             </StackPanel>
 
             <!-- Compact Date Controls Integrated Into Header (No Middle Toolbar Clutter!) -->
@@ -95,12 +95,13 @@
                         <RadioButton GroupName="DateRange" x:Name="TodayButton" Content="今天" Style="{StaticResource SegmentChoice}" Checked="Today_Checked"/>
                         <RadioButton GroupName="DateRange" x:Name="YesterdayButton" Content="昨天" Style="{StaticResource SegmentChoice}" Checked="Yesterday_Checked"/>
                         <RadioButton GroupName="DateRange" x:Name="WeekButton" Content="近 7 天" Style="{StaticResource SegmentChoice}" Checked="Week_Checked"/>
+                        <RadioButton GroupName="DateRange" x:Name="MonthButton" Content="近 30 天" Style="{StaticResource SegmentChoice}" Checked="Month_Checked"/>
                     </StackPanel>
                 </Border>
-                <Button x:Name="PrevDateButton" Content="‹" Style="{StaticResource GhostButton}" FontSize="15" Padding="7,2" AutomationProperties.Name="前一天" ToolTip="前一天" Click="PrevDate_Click" Margin="8,0,0,0"/>
+                <Button x:Name="PrevDateButton" Content="‹" Style="{StaticResource GhostButton}" FontSize="15" Padding="7,2" AutomationProperties.Name="前一天" ToolTip="前一天 (Alt+←)" Click="PrevDate_Click" Margin="8,0,0,0"/>
                 <DatePicker x:Name="DateSelector" Width="118" Height="28" SelectedDateChanged="Date_Changed" VerticalContentAlignment="Center" AutomationProperties.Name="统计日期"/>
-                <Button x:Name="NextDateButton" Content="›" Style="{StaticResource GhostButton}" FontSize="15" Padding="7,2" AutomationProperties.Name="后一天" ToolTip="后一天" Click="NextDate_Click"/>
-                <Button Content="↻" Style="{StaticResource GhostButton}" Padding="7,4" AutomationProperties.Name="刷新记录" ToolTip="刷新记录" Click="Refresh_Click" Margin="4,0,0,0"/>
+                <Button x:Name="NextDateButton" Content="›" Style="{StaticResource GhostButton}" FontSize="15" Padding="7,2" AutomationProperties.Name="后一天" ToolTip="后一天 (Alt+→)" Click="NextDate_Click"/>
+                <Button Content="↻" Style="{StaticResource GhostButton}" Padding="7,4" AutomationProperties.Name="刷新记录" ToolTip="刷新记录 (Ctrl+R)" Click="Refresh_Click" Margin="4,0,0,0"/>
             </StackPanel>
 
             <!-- Right: Clickable Status Pill + Native Caption Buttons -->
@@ -140,11 +141,11 @@
                         <RadioButton GroupName="Navigation" x:Name="SettingsNav" Style="{StaticResource NavChoice}" Tag="settings" Checked="Nav_Checked" AutomationProperties.Name="设置" Content="设置"/>
                     </StackPanel>
                     <StackPanel Grid.Row="2">
-                        <Button Style="{StaticResource NavButton}" Padding="13,9" FontSize="12.5" Click="Collapse_Click" AutomationProperties.Name="打开桌面小组件" ToolTip="收起主面板并打开桌面小组件" Content="桌面小组件"/>
-                        <Button Style="{StaticResource NavButton}" Padding="13,8" FontSize="12.5" Click="Export_Click" ToolTip="导出当前范围 CSV" Content="导出 CSV"/>
+                        <Button x:Name="SidebarWidgetButton" Style="{StaticResource NavButton}" Padding="13,9" FontSize="12.5" Click="Collapse_Click" AutomationProperties.Name="打开桌面小组件" ToolTip="收起主面板并打开桌面小组件" Content="桌面小组件"/>
+                        <Button x:Name="SidebarExportButton" Style="{StaticResource NavButton}" Padding="13,8" FontSize="12.5" Click="Export_Click" ToolTip="导出当前范围 CSV" Content="导出 CSV"/>
                         <Border Height="1" Background="{DynamicResource Line}" Margin="6,8,6,10"/>
                         <StackPanel Margin="12,0,6,2" ToolTip="{Binding Text, ElementName=ForegroundRuleText}">
-                            <TextBlock Text="本地记录" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SidebarMuted}"/>
+                            <TextBlock x:Name="SidebarLocalLabel" Text="本地记录" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SidebarMuted}"/>
                             <TextBlock x:Name="CurrentAppText" Text="尚未开始" FontSize="11" Foreground="{DynamicResource Secondary}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
                             <TextBlock x:Name="DisplayStateText" Visibility="Collapsed"/>
                             <TextBlock x:Name="ForegroundRuleText" Visibility="Collapsed"/>
@@ -267,17 +268,27 @@
                             </Grid>
                         </Border>
 
-                        <!-- Right: Top Apps Card (With Real App Icons + Clean Gradient Bars!) -->
+                        <!-- Right: Top Apps + Category Breakdown Card -->
                         <Border Grid.Column="2" Style="{StaticResource Card}" Padding="20,16">
                             <Grid>
-                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                    <TextBlock Text="应用排行" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                    <Button Grid.Column="1" Content="全部 ›" Style="{StaticResource GhostButton}" Padding="6,3" FontSize="11.5" Foreground="{DynamicResource Accent}" Click="AllApps_Click"/>
+                                    <TextBlock x:Name="TopAppsTitleText" Text="应用排行" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Button x:Name="AllAppsLinkButton" Grid.Column="1" Content="全部 ›" Style="{StaticResource GhostButton}" Padding="6,3" FontSize="11.5" Foreground="{DynamicResource Accent}" Click="AllApps_Click"/>
                                     <TextBlock x:Name="TopAppsCaption" Visibility="Collapsed"/>
                                 </Grid>
-                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="CategoryBreakdownPanel" Grid.Row="1" Margin="0,0,0,10" Visibility="Collapsed">
+                                    <Border CornerRadius="4" Height="7" ClipToBounds="True" Background="{DynamicResource ProgressTrack}">
+                                        <Grid x:Name="CategoryBarGrid"/>
+                                    </Border>
+                                    <WrapPanel x:Name="CategoryLegendPanel" Margin="0,7,0,0"/>
+                                </StackPanel>
+                                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <ScrollViewer.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource GlassScrollBar}"/></ScrollViewer.Resources>
                                     <StackPanel x:Name="TopAppsHost"/>
                                 </ScrollViewer>
@@ -292,21 +303,28 @@
                     <StackPanel>
                         <Border Style="{StaticResource Card}" Padding="20,16" Margin="0,0,0,14"><StackPanel>
                             <Grid Margin="0,0,0,14">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="190"/></Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="122"/>
+                                    <ColumnDefinition Width="170"/>
+                                </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                    <TextBlock Text="应用使用时长对比" FontSize="15.5" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="AppCompareTitleText" Text="应用使用时长对比" FontSize="15.5" FontWeight="SemiBold"/>
                                     <TextBlock x:Name="AppBarCaptionText" FontSize="11.5" Foreground="{DynamicResource Muted}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
-                                <Border Grid.Column="1" Background="{DynamicResource WindowBackground}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="2" VerticalAlignment="Center" Margin="0,0,10,0">
+                                <Border Grid.Column="1" Background="{DynamicResource WindowBackground}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="2" VerticalAlignment="Center" Margin="0,0,8,0">
                                     <StackPanel Orientation="Horizontal">
                                         <RadioButton GroupName="AppsMetric" x:Name="AppsActiveMetric" Content="活跃" Style="{StaticResource SegmentChoice}" Padding="9,4" Checked="ActiveMetric_Checked"/>
                                         <RadioButton GroupName="AppsMetric" x:Name="AppsForegroundMetric" Content="前台" Style="{StaticResource SegmentChoice}" Padding="9,4" Checked="ForegroundMetric_Checked"/>
                                         <RadioButton GroupName="AppsMetric" x:Name="AppsVisibleMetric" Content="可见" Style="{StaticResource SegmentChoice}" Padding="9,4" Checked="VisibleMetric_Checked"/>
                                     </StackPanel>
                                 </Border>
-                                <Grid Grid.Column="2" Height="32">
-                                    <TextBox x:Name="SearchBox" Height="32" Padding="10,0,10,0" TextChanged="Search_Changed" AutomationProperties.Name="搜索应用名称" ToolTip="输入应用名称筛选"/>
-                                    <TextBlock Text="搜索应用..." FontSize="12" Foreground="{DynamicResource Secondary}" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False">
+                                <ComboBox Grid.Column="2" x:Name="CategoryFilterBox" Style="{StaticResource IdleRuleSelector}" Height="32" Margin="0,0,8,0"
+                                          SelectedValuePath="Tag" SelectionChanged="CategoryFilter_Changed" AutomationProperties.Name="按分类筛选" VerticalAlignment="Center"/>
+                                <Grid Grid.Column="3" Height="32">
+                                    <TextBox x:Name="SearchBox" Height="32" Padding="10,0,10,0" TextChanged="Search_Changed" AutomationProperties.Name="搜索应用名称" ToolTip="输入应用名称筛选 (Ctrl+F)"/>
+                                    <TextBlock x:Name="SearchPlaceholderText" Text="搜索应用..." FontSize="12" Foreground="{DynamicResource Secondary}" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False">
                                         <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text.Length, ElementName=SearchBox}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                                     </TextBlock>
                                 </Grid>
@@ -335,7 +353,17 @@
                     <ScrollViewer.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource GlassScrollBar}"/></ScrollViewer.Resources>
                     <StackPanel>
                         <Border Style="{StaticResource Card}" Margin="0,0,0,14"><StackPanel>
-                            <TextBlock Text="外观与常驻" FontSize="15.5" FontWeight="SemiBold" Margin="0,0,0,14"/>
+                            <TextBlock x:Name="SettingsAppearanceHeading" Text="外观与常驻" FontSize="15.5" FontWeight="SemiBold" Margin="0,0,0,14"/>
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="SettingsLanguageLabel" Text="界面语言 / Language" FontSize="13.5" FontWeight="Medium"/>
+                                    <TextBlock Text="切换简体中文或 English，实时生效无需重启" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <ComboBox Grid.Column="1" x:Name="LanguageSelector" Style="{StaticResource IdleRuleSelector}" Width="156" Height="32" SelectedValuePath="Tag" SelectionChanged="Language_Changed" AutomationProperties.Name="界面语言" VerticalAlignment="Center">
+                                    <ComboBoxItem Content="简体中文" Tag="zh-CN"/><ComboBoxItem Content="English" Tag="en-US"/>
+                                </ComboBox>
+                            </Grid>
                             <Grid Margin="0,0,0,14">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
@@ -375,13 +403,51 @@
                             <TextBlock Text="支持 XInput 手柄死区过滤，仅作用于当前前台应用。" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="54,0,0,0"/>
                         </StackPanel></Border>
                         <Border Style="{StaticResource Card}" Margin="0,0,0,14"><StackPanel>
-                            <TextBlock Text="本地数据" FontSize="15.5" FontWeight="SemiBold"/>
-                            <TextBlock x:Name="DataPathText" FontSize="12.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,10,0,10"/>
+                            <TextBlock x:Name="SettingsWellnessHeading" Text="健康提醒与过滤" FontSize="15.5" FontWeight="SemiBold" Margin="0,0,0,14"/>
+                            <CheckBox x:Name="BreakReminderCheck" Content="开启连续活跃久坐 / 护眼提醒" FontSize="13.5" FontWeight="Medium" Margin="0,0,0,10" Checked="BreakReminder_Changed" Unchecked="BreakReminder_Changed"/>
+                            <StackPanel Orientation="Horizontal" Margin="54,0,0,8">
+                                <TextBlock Text="连续活跃达到" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <ComboBox x:Name="BreakReminderSelector" Style="{StaticResource IdleRuleSelector}" Width="110" Height="30" SelectedValuePath="Tag" SelectionChanged="BreakReminderMinutes_Changed" AutomationProperties.Name="连续活跃提醒阈值">
+                                    <ComboBoxItem Content="30 分钟" Tag="30"/><ComboBoxItem Content="45 分钟" Tag="45"/><ComboBoxItem Content="60 分钟" Tag="60"/><ComboBoxItem Content="90 分钟" Tag="90"/>
+                                </ComboBox>
+                                <TextBlock Text="后通过系统托盘温和提醒" FontSize="12.5" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </StackPanel>
+                            <TextBlock Text="仅发送轻量托盘通知，绝不弹窗打断或强制关闭应用；离开或锁屏 2 分钟后自动重置计时。单应用每日提醒可在任意应用详情页设置。" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="54,0,0,14"/>
+                            <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,14"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="榜单隐藏应用" FontSize="13.5" FontWeight="Medium"/>
+                                    <TextBlock x:Name="HiddenAppsStatusText" Text="当前未隐藏任何应用；可在任意应用详情页选择隐藏，不影响原始记录。" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <Button Grid.Column="1" x:Name="ClearHiddenAppsButton" Content="恢复全部隐藏" Style="{StaticResource RoundButton}" VerticalAlignment="Center" Click="ClearHiddenApps_Click"/>
+                            </Grid>
+                        </StackPanel></Border>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,14"><StackPanel>
+                            <TextBlock x:Name="SettingsDataHeading" Text="本地数据与备份" FontSize="15.5" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="DataPathText" FontSize="12.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,10,0,12"/>
+                            <WrapPanel Margin="0,0,0,10">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,18,6">
+                                    <TextBlock Text="明细保留" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <ComboBox x:Name="DetailRetentionSelector" Style="{StaticResource IdleRuleSelector}" Width="106" Height="30" SelectedValuePath="Tag" SelectionChanged="Retention_Changed" AutomationProperties.Name="明细保留天数">
+                                        <ComboBoxItem Content="30 天" Tag="30"/><ComboBoxItem Content="90 天" Tag="90"/><ComboBoxItem Content="180 天" Tag="180"/><ComboBoxItem Content="365 天" Tag="365"/>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <TextBlock Text="每日汇总保留" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <ComboBox x:Name="SummaryRetentionSelector" Style="{StaticResource IdleRuleSelector}" Width="116" Height="30" SelectedValuePath="Tag" SelectionChanged="Retention_Changed" AutomationProperties.Name="汇总保留天数">
+                                        <ComboBoxItem Content="180 天" Tag="180"/><ComboBoxItem Content="365 天" Tag="365"/><ComboBoxItem Content="730 天" Tag="730"/><ComboBoxItem Content="永久保留" Tag="0"/>
+                                    </ComboBox>
+                                </StackPanel>
+                            </WrapPanel>
                             <WrapPanel>
-                                <Button Content="打开数据文件夹 ↗" Style="{StaticResource RoundButton}" Click="OpenData_Click" Margin="0,0,8,8"/>
-                                <Button Content="导出选定范围 CSV" Style="{StaticResource RoundButton}" Click="Export_Click" Margin="0,0,8,8"/>
-                                <Button Content="删除选定日期" Style="{StaticResource RoundButton}" Click="DeleteDate_Click" Margin="0,0,8,8"/>
-                                <Button Content="删除全部记录" Style="{StaticResource RoundButton}" Foreground="{DynamicResource Danger}" Click="DeleteAll_Click" Margin="0,0,0,8"/>
+                                <Button x:Name="OpenDataButton" Content="打开数据文件夹 ↗" Style="{StaticResource RoundButton}" Click="OpenData_Click" Margin="0,0,8,8"/>
+                                <Button x:Name="ExportCsvButton" Content="导出选定范围 CSV" Style="{StaticResource RoundButton}" Click="Export_Click" Margin="0,0,8,8"/>
+                                <Button x:Name="BackupButton" Content="完整备份 (.zip)" Style="{StaticResource RoundButton}" Click="Backup_Click" ToolTip="打包全部本地记录与配置，方便换机迁移" Margin="0,0,8,8"/>
+                                <Button x:Name="RestoreButton" Content="从备份恢复" Style="{StaticResource RoundButton}" Click="Restore_Click" ToolTip="恢复前自动快照当前数据，确保零丢失" Margin="0,0,8,8"/>
+                                <Button x:Name="ExportDiagButton" Content="导出诊断日志包" Style="{StaticResource RoundButton}" Click="ExportDiagnostics_Click" ToolTip="仅包含运行状态与错误日志，不含使用历史或隐私内容" Margin="0,0,8,8"/>
+                                <Button x:Name="DeleteRangeButton" Content="删除选定日期" Style="{StaticResource RoundButton}" Click="DeleteDate_Click" Margin="0,0,8,8"/>
+                                <Button x:Name="DeleteAllButton" Content="删除全部记录" Style="{StaticResource RoundButton}" Foreground="{DynamicResource Danger}" Click="DeleteAll_Click" Margin="0,0,0,8"/>
                             </WrapPanel>
                             <TextBlock x:Name="TimeZoneText" Foreground="{DynamicResource Secondary}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
                             <TextBlock x:Name="SelectedRangeText" Foreground="{DynamicResource Secondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
@@ -389,16 +455,28 @@
                         <Border Style="{StaticResource Card}"><StackPanel>
                             <Grid>
                                 <StackPanel>
-                                    <TextBlock x:Name="AboutVersionText" Text="屏幕时间 0.5.2 · 开源许可：MIT" FontSize="13.5" FontWeight="Medium"/>
+                                    <TextBlock x:Name="AboutVersionText" Text="屏幕时间 0.7.0 · 开源许可：MIT" FontSize="13.5" FontWeight="Medium"/>
                                     <TextBlock x:Name="FooterVersionText" Text="本地优先的 Windows 使用统计 · 不上传数据、不读取窗口标题" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,4,0,0"/>
                                 </StackPanel>
-                                <Button Content="退出程序" Style="{StaticResource RoundButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="Exit_Click" ToolTip="停止记录并退出（Ctrl+Q）"/>
+                                <Button x:Name="ExitButton" Content="退出程序" Style="{StaticResource RoundButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="Exit_Click" ToolTip="停止记录并退出（Ctrl+Q）"/>
                             </Grid>
                         </StackPanel></Border>
                     </StackPanel>
                 </ScrollViewer>
 
                 <StackPanel x:Name="PageHeading" Visibility="Collapsed"><TextBlock x:Name="PageTitle"/><TextBlock x:Name="PageSubtitle"/></StackPanel>
+
+                <!-- Non-blocking Floating Toast Notification -->
+                <Border x:Name="ToastHost" Grid.Row="2" Visibility="Collapsed" IsHitTestVisible="False"
+                        HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12"
+                        Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource Accent}" BorderThickness="1"
+                        CornerRadius="12" Padding="14,9">
+                    <Border.Effect><DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="4" Opacity="0.26"/></Border.Effect>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="7" Height="7" Fill="{DynamicResource StatusGood}" Margin="0,0,9,0"/>
+                        <TextBlock x:Name="ToastText" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource Ink}"/>
+                    </StackPanel>
+                </Border>
             </Grid>
         </Grid>
     </Grid>

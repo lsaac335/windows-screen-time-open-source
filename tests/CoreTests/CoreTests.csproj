@@ -6,6 +6,13 @@
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../ScreenTime/AtomicFile.cs" Link="AtomicFile.cs" />
+    <Compile Include="../../ScreenTime/AppLogger.cs" Link="AppLogger.cs" />
+    <Compile Include="../../ScreenTime/DataDirectoryResolver.cs" Link="DataDirectoryResolver.cs" />
+    <Compile Include="../../ScreenTime/AppCategoryCatalog.cs" Link="AppCategoryCatalog.cs" />
+    <Compile Include="../../ScreenTime/WellnessReminderService.cs" Link="WellnessReminderService.cs" />
+    <Compile Include="../../ScreenTime/DataBackupService.cs" Link="DataBackupService.cs" />
+    <Compile Include="../../ScreenTime/LocalizationManager.cs" Link="LocalizationManager.cs" />
     <Compile Include="../../ScreenTime/VisibilityGeometry.cs" Link="VisibilityGeometry.cs" />
     <Compile Include="../../ScreenTime/VisibleUsageStore.cs" Link="VisibleUsageStore.cs" />
     <Compile Include="../../ScreenTime/VisibilitySelfTests.cs" Link="VisibilitySelfTests.cs" />

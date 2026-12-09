@@ -1,8 +1,8 @@
-# ScreenTime 0.5.3 — User guide
+# ScreenTime 0.7.0 — User guide
 
 [English overview](../README.en.md) · [中文使用说明](../使用说明.md)
 
-ScreenTime is a portable Windows app that stores usage records locally. The current app interface is in Chinese. This guide gives English descriptions alongside the labels you will see in the app.
+ScreenTime is a local-first Windows app that stores all usage records on your device. Starting in **v0.7.0**, you can switch between **English** and **简体中文** live in **Settings → Language** with no restart required.
 
 ## Start recording
 
@@ -15,7 +15,15 @@ Double-click the widget or choose **打开完整面板** (Open full dashboard) t
 ## Desktop widget and background operation
 
 - Drag an empty part of the widget to move it. Its position is saved when you release it.
-- Right-click the widget or select **…** for its menu. **锁定位置** locks its position; **浮动置顶** keeps it above other windows.
+- Right-click the widget or select **…** for its menu: lock position, pin above windows, toggle **Compact mode**, adjust **Opacity (100%–70%)**, switch **Metric (Active / Foreground / Visible)**, or switch themes. Clicking the metric label on the widget also cycles metrics quickly.
+
+## New in v0.7.0
+
+- **30-Day View & Averages**: Switch between Today, Yesterday, Last 7 Days, and Last 30 Days; hover the daily average pill in multi-day views to compare weekday vs. weekend averages.
+- **Categories & Hidden Apps**: Built-in 6 categories with a colored breakdown bar on Overview and category filtering on Apps. Override an app's category or hide it from rankings inside its detail dialog (raw data is preserved and can be restored anytime in Settings).
+- **Gentle Wellness Reminders**: Enable optional continuous-active break reminders (`30 / 45 / 60 / 90` min) in Settings, or set per-app daily soft limits (`30 min – 4 hr`) in an app's detail dialog.
+- **Backup/Restore, Retention & Diagnostics**: Configure detail/summary retention periods, create full local `.zip` backups, restore safely (previous data is automatically snapshotted first), and export sanitized diagnostics bundles (without usage history).
+- **Shortcuts**: `Ctrl+1/2/3` switch tabs, `Ctrl+F` search apps, `Ctrl+R`/`F5` refresh, `Alt+←/→` change day, `Ctrl+Q` exit.
 - **桌面浮窗** is an ordinary floating window that other windows can cover. **悬浮置顶** indicates that always-on-top mode is enabled.
 - The widget has no taskbar button. Choose **显示小组件** (Show widget) in the system tray to bring it back, even if it is already enabled or has been covered.
 - Widget pinning and dashboard pinning are separate. Use the pin icon in the dashboard title bar to control the dashboard.

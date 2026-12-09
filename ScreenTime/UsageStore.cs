@@ -14,8 +14,13 @@ public sealed class UsageStore
     public string DataDirectory { get; }
     public string TimeZoneId => _zone.Id;
     private readonly TimeZoneInfo _zone;
+    private readonly bool _quarantineCorruptFiles;
+    private int _detailRetentionDays = 90;
+    private int _summaryRetentionDays = 365;
+    private readonly List<string> _warnings = new();
     private readonly VisibleUsageStore _visibility;
     public int CachedVisibilityDays => _visibility.CachedDays;
+    public IReadOnlyList<string> Warnings => _warnings.Concat(_visibility.Warnings).ToList();
     public void AddVisible(VisibleInterval interval) => _visibility.Add(interval);
     private readonly Dictionary<string, DayFile> _days = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dirty = new(StringComparer.Ordinal);
@@ -45,8 +50,11 @@ public sealed class UsageStore
         public bool IsSorted { get; set; }
     }
 
-    public UsageStore(string dataDirectory)
+    public UsageStore(string dataDirectory, bool quarantineCorruptFiles = false, int detailRetentionDays = 90, int summaryRetentionDays = 365)
     {
+        _quarantineCorruptFiles = quarantineCorruptFiles;
+        _detailRetentionDays = Math.Max(1, detailRetentionDays);
+        _summaryRetentionDays = summaryRetentionDays == 0 ? 0 : Math.Max(_detailRetentionDays, summaryRetentionDays);
         DataDirectory = Path.GetFullPath(dataDirectory);
         Directory.CreateDirectory(DataDirectory);
         var metaPath = Path.Combine(DataDirectory, "store-meta.json");
@@ -63,7 +71,7 @@ public sealed class UsageStore
             WriteAtomic(metaPath, new StoreMeta { TimeZoneId = _zone.Id });
         }
 
-        _visibility = new VisibleUsageStore(Path.Combine(DataDirectory, "visibility"), _zone);
+        _visibility = new VisibleUsageStore(Path.Combine(DataDirectory, "visibility"), _zone, quarantineCorruptFiles, _detailRetentionDays, _summaryRetentionDays);
         foreach (var path in Directory.EnumerateFiles(DataDirectory, "????-??-??.json"))
         {
             string key = Path.GetFileNameWithoutExtension(path);
@@ -77,21 +85,39 @@ public sealed class UsageStore
         TrimCache(1);
     }
 
-    private DayFile LoadDay(string key)
+    private DayFile LoadDay(string key, bool forWrite = false)
     {
         if (!_days.TryGetValue(key, out var day))
         {
             string path = DayPath(key);
-            day = ReadJson<DayFile>(path);
-            if (day.Version is not (1 or 2) || day.Date != key || day.Summary == null)
-                throw new InvalidDataException("记录文件结构无效：" + Path.GetFileName(path) + "。原始文件已保留。");
-            ValidateDay(day, path);
-            if (day.Version == 1 && !File.Exists(path + ".pre-v2")) File.Copy(path, path + ".pre-v2", false);
-            bool migrated = MigrateActivityMetrics(day);
-            if (ExcludeSelf(day) || migrated) WriteAtomic(path, day);
-            // Rebuild once on loading detail rather than trusting an externally edited aggregate.
-            if (day.Segments != null) day.Summary = Calculate(day);
-            _days.Add(key, day);
+            try
+            {
+                day = ReadJson<DayFile>(path);
+                if (day.Version is not (1 or 2) || day.Date != key || day.Summary == null)
+                    throw new InvalidDataException("记录文件结构无效：" + Path.GetFileName(path) + "。原始文件已保留。");
+                ValidateDay(day, path);
+                if (day.Version == 1 && !File.Exists(path + ".pre-v2")) File.Copy(path, path + ".pre-v2", false);
+                bool migrated = MigrateActivityMetrics(day);
+                if (ExcludeSelf(day) || migrated) WriteAtomic(path, day);
+                // Rebuild once on loading detail rather than trusting an externally edited aggregate.
+                if (day.Segments != null) day.Summary = Calculate(day);
+                _days.Add(key, day);
+            }
+            catch (InvalidDataException ex) when (_quarantineCorruptFiles && File.Exists(path))
+            {
+                string quarantined = AtomicFile.Quarantine(path);
+                _knownDays.Remove(key);
+                string message = $"记录文件 {Path.GetFileName(path)} 损坏，已原样隔离保存为 {Path.GetFileName(quarantined)}，不影响后续记录。";
+                _warnings.Add(message);
+                AppLogger.Warn("UsageStore", message, ex);
+                day = new DayFile { Date = key, Version = 2, IsSorted = true };
+                if (forWrite)
+                {
+                    _days.Add(key, day);
+                    _knownDays.Add(key);
+                }
+                else return day;
+            }
         }
         _access[key] = ++_accessCounter;
         return day;
@@ -147,7 +173,7 @@ public sealed class UsageStore
             double portion = seconds * ((partEnd - cursor).TotalSeconds / wallSeconds);
             string key = local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             DayFile day;
-            if (_knownDays.Contains(key)) day = LoadDay(key);
+            if (_knownDays.Contains(key)) day = LoadDay(key, forWrite: true);
             else
             {
                 _knownDays.Add(key);
@@ -175,7 +201,7 @@ public sealed class UsageStore
         string key = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         if (!_knownDays.Contains(key))
         {
-            var empty = new DaySummary { Date = key, HasHourlyDetails = date.Date >= Today().AddDays(-89) };
+            var empty = new DaySummary { Date = key, HasHourlyDetails = date.Date >= Today().AddDays(-(_detailRetentionDays - 1)) };
             _visibility.Apply(empty, date);
             return empty;
         }
@@ -188,11 +214,24 @@ public sealed class UsageStore
         return result;
     }
 
-    public List<DaySummary> GetWeek(DateTime endingDate)
+    public List<DaySummary> GetWeek(DateTime endingDate) => GetRange(endingDate.Date.AddDays(-6), endingDate.Date);
+
+    public List<DaySummary> GetRange(DateTime startDate, DateTime endDate)
     {
-        var result = new List<DaySummary>();
-        for (int i = 6; i >= 0; i--) result.Add(GetDay(endingDate.Date.AddDays(-i)));
+        if (endDate.Date < startDate.Date) throw new ArgumentException("结束日期不能早于开始日期。");
+        int days = (int)(endDate.Date - startDate.Date).TotalDays + 1;
+        if (days > 366) throw new ArgumentException("查询日期范围不能超过 366 天。");
+        var result = new List<DaySummary>(days);
+        for (DateTime date = startDate.Date; date <= endDate.Date; date = date.AddDays(1))
+            result.Add(GetDay(date));
         return result;
+    }
+
+    public void SetRetentionPolicy(int detailRetentionDays, int summaryRetentionDays)
+    {
+        _detailRetentionDays = Math.Max(1, detailRetentionDays);
+        _summaryRetentionDays = summaryRetentionDays == 0 ? 0 : Math.Max(_detailRetentionDays, summaryRetentionDays);
+        _visibility.SetRetentionPolicy(_detailRetentionDays, _summaryRetentionDays);
     }
 
     public void Save()
@@ -295,10 +334,12 @@ public sealed class UsageStore
     {
         _visibility.Prune();
         DateTime today = Today();
+        DateTime detailCutoff = today.AddDays(-(_detailRetentionDays - 1));
+        DateTime? summaryCutoff = _summaryRetentionDays > 0 ? today.AddDays(-(_summaryRetentionDays - 1)) : null;
         foreach (string key in _knownDays.ToArray())
         {
             DateTime date = DateTime.ParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-            if (date < today.AddDays(-364))
+            if (summaryCutoff.HasValue && date < summaryCutoff.Value)
             {
                 File.Delete(DayPath(key));
                 File.Delete(DayPath(key) + ".tmp");
@@ -306,7 +347,7 @@ public sealed class UsageStore
                 _knownDays.Remove(key); _access.Remove(key); _summaryDirty.Remove(key);
                 _dirty.Remove(key);
             }
-            else if (date < today.AddDays(-89))
+            else if (date < detailCutoff)
             {
                 var day = LoadDay(key);
                 if (day.Segments == null) { TrimCache(); continue; }
@@ -325,12 +366,12 @@ public sealed class UsageStore
             }
         }
         // A failed first atomic write can leave raw detail with no final daily file.
-        // Never recover it automatically; expire it with the 90-day detail policy.
-        foreach (var temporary in TemporaryDayFiles().Where(f => f.Date < today.AddDays(-89)))
+        // Never recover it automatically; expire it with the detail retention policy.
+        foreach (var temporary in TemporaryDayFiles().Where(f => f.Date < detailCutoff))
             File.Delete(temporary.Path);
         // The original file can contain raw application intervals, so backups obey
         // the detail retention limit even when the current file is summary-only.
-        foreach (var backup in MigrationBackupFiles().Where(f => f.Date < today.AddDays(-89)))
+        foreach (var backup in MigrationBackupFiles().Where(f => f.Date < detailCutoff))
             File.Delete(backup.Path);
         Save();
     }
@@ -632,15 +673,8 @@ public sealed class UsageStore
 
     private static void WriteAtomic<T>(string path, T value)
     {
-        string temp = path + ".tmp";
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions);
-        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-        {
-            stream.Write(bytes);
-            stream.Flush(true);
-        }
-        if (File.Exists(path)) File.Replace(temp, path, null);
-        else File.Move(temp, path);
+        AtomicFile.WriteAllBytes(path, bytes, writeThrough: true);
     }
 
     private static DaySummary Clone(DaySummary day) => new()

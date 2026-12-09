@@ -6,6 +6,16 @@
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../ScreenTime/AtomicFile.cs" Link="AtomicFile.cs" />
+    <Compile Include="../../ScreenTime/AppLogger.cs" Link="AppLogger.cs" />
+    <Compile Include="../../ScreenTime/DataDirectoryResolver.cs" Link="DataDirectoryResolver.cs" />
+    <Compile Include="../../ScreenTime/AppCategoryCatalog.cs" Link="AppCategoryCatalog.cs" />
+    <Compile Include="../../ScreenTime/WellnessReminderService.cs" Link="WellnessReminderService.cs" />
+    <Compile Include="../../ScreenTime/DataBackupService.cs" Link="DataBackupService.cs" />
+    <Compile Include="../../ScreenTime/LocalizationManager.cs" Link="LocalizationManager.cs" />
+    <Compile Include="../../ScreenTime/VisibilityGeometry.cs" Link="VisibilityGeometry.cs" />
+    <Compile Include="../../ScreenTime/VisibleUsageStore.cs" Link="VisibleUsageStore.cs" />
+    <Compile Include="../../ScreenTime/VisibilitySelfTests.cs" Link="VisibilitySelfTests.cs" />
     <Compile Include="../../ScreenTime/Models.cs" Link="Models.cs" />
     <Compile Include="../../ScreenTime/UsageStore.cs" Link="UsageStore.cs" />
     <Compile Include="../../ScreenTime/CoreSelfTests.cs" Link="CoreSelfTests.cs" />
@@ -15,5 +25,7 @@
     <Compile Include="../../ScreenTime/IdleFilterSelfTests.cs" Link="IdleFilterSelfTests.cs" />
     <Compile Include="../../ScreenTime/ForegroundEventClock.cs" Link="ForegroundEventClock.cs" />
     <Compile Include="../../ScreenTime/NativeTimingSelfTests.cs" Link="NativeTimingSelfTests.cs" />
+    <Compile Include="../../ScreenTime/ActivityEvidence.cs" Link="ActivityEvidence.cs" />
+    <Compile Include="../../ScreenTime/ActivityEvidenceSelfTests.cs" Link="ActivityEvidenceSelfTests.cs" />
   </ItemGroup>
 </Project>

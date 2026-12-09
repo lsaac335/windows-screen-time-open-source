@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using Forms = System.Windows.Forms;
 
@@ -17,71 +18,39 @@ public partial class App : Application
     private TrayMenu? _trayMenu;
     private MainWindow? _window;
     private WidgetWindow? _widget;
+    private TrayMenu.CommandItem? _openItem;
     private TrayMenu.CommandItem? _pauseItem;
     private TrayMenu.CommandItem? _widgetItem;
+    private TrayMenu.CommandItem? _backgroundItem;
+    private TrayMenu.CommandItem? _dataItem;
+    private TrayMenu.CommandItem? _exitItem;
     private bool _widgetMode;
     private bool _shuttingDown;
     private bool _quietWidgetStart;
     private bool _viewCleanupQueued;
     private bool _backgroundMode;
+    private int _uiErrorPrompting;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         _quietWidgetStart = e.Args.Contains("--tray");
-        if (e.Args.Contains("--theme-self-test"))
-        {
-            string output = Arg(e.Args, "--test-output")!;
-            try { File.WriteAllText(output, SystemThemeSelfTests.Run(Path.Combine(Path.GetDirectoryName(output)!, "theme-test-" + Guid.NewGuid().ToString("N")))); Shutdown(0); }
-            catch (Exception ex) { File.WriteAllText(output, ex.ToString()); Shutdown(1); }
-            return;
-        }
-        if (e.Args.Contains("--resource-probe"))
-        {
-            string output = Arg(e.Args, "--test-output")!;
-            try { File.WriteAllText(output, ResourceProbe.Run(Arg(e.Args, "--resource-probe") == "on")); Shutdown(0); }
-            catch (Exception ex) { File.WriteAllText(output, ex.ToString()); Shutdown(1); }
-            return;
-        }
-        if (e.Args.Contains("--visibility-fixture"))
-        { VisibilityNativeSelfTests.Fixture(Arg(e.Args, "--visibility-fixture")!); Shutdown(); return; }
-        if (e.Args.Contains("--visibility-native-test"))
-        {
-            var output = Arg(e.Args, "--test-output")!;
-            try { File.WriteAllText(output, VisibilityNativeSelfTests.Run(Path.Combine(Path.GetDirectoryName(output)!, "visibility-native-fixture"))); Shutdown(0); }
-            catch (Exception ex) { File.WriteAllText(output, ex.ToString()); Shutdown(1); }
-            return;
-        }
-        if (e.Args.Contains("--media-self-test"))
-        {
-            var output = Arg(e.Args, "--test-output") ?? Path.Combine(AppContext.BaseDirectory, "media-test.txt");
-            try { File.WriteAllText(output, MediaSessionSelfTests.Run()); Shutdown(0); }
-            catch (Exception ex) { File.WriteAllText(output, ex.ToString()); Shutdown(1); }
-            return;
-        }
-        if (e.Args.Contains("--sampler-self-test"))
-        {
-            var output = Arg(e.Args, "--test-output") ?? Path.Combine(AppContext.BaseDirectory, "sampler-test.txt");
-            try { File.WriteAllText(output, TrackingServiceSelfTests.Run()); Shutdown(0); }
-            catch (Exception ex) { File.WriteAllText(output, ex.ToString()); Shutdown(1); }
-            return;
-        }
-        if (e.Args.Contains("--self-test"))
-        {
-            var output = Arg(e.Args, "--test-output") ?? Path.Combine(AppContext.BaseDirectory, "self-test.txt");
-            try { File.WriteAllText(output, CoreSelfTests.Run() + Environment.NewLine + SettingsSelfTests.Run() + Environment.NewLine + IdleFilterSelfTests.Run() + Environment.NewLine + NativeTimingSelfTests.Run() + Environment.NewLine + ActivityEvidenceSelfTests.Run() + Environment.NewLine + VisibilitySelfTests.Run()); Shutdown(0); }
-            catch (Exception ex) { File.WriteAllText(output, ex.ToString()); Shutdown(1); }
-            return;
-        }
+
         var user = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName;
         _mutex = new Mutex(true, @"Local\ScreenTime.Local." + user, out var isNew);
         _activation = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ScreenTime.Show." + user);
         if (!isNew) { _activation.Set(); Shutdown(); return; }
+
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        SessionEnding += OnSessionEnding;
+
         try
         {
-            var directory = Arg(e.Args, "--data-dir") ?? Path.Combine(AppContext.BaseDirectory, "data");
-            _controller = new AppController(Path.GetFullPath(directory),
+            var resolved = DataDirectoryResolver.Resolve(Arg(e.Args, "--data-dir"));
+            _controller = new AppController(resolved.DirectoryPath,
                 autoStart: e.Args.Contains("--tray"), forceWidget: e.Args.Contains("--widget"));
+            AppLogger.Info("App", $"Startup complete (storageMode={resolved.Mode}, tray={e.Args.Contains("--tray")}, widgetArg={e.Args.Contains("--widget")})");
             // Login launch shows the widget even if the previous session used the
             // main panel. Reuse the normal reveal path to keep it visible/recoverable.
             if (_controller.WidgetEnabled) _quietWidgetStart = false;
@@ -89,20 +58,65 @@ public partial class App : Application
             _controller.ExitRequested += () => { _shuttingDown = true; _widget?.PrepareForExit(); _window?.PrepareForExit(); Shutdown(); };
             SetupTray();
             _controller.Updated += UpdateWidgetMode;
+            _controller.ReminderTriggered += ShowReminderBalloon;
+            LocalizationManager.LanguageChanged += UpdateTray;
             _activationWait = ThreadPool.RegisterWaitForSingleObject(_activation, (_, _) => Dispatcher.BeginInvoke(new Action(() => ShowPanel())), null, Timeout.Infinite, false);
-            DispatcherUnhandledException += (_, args) =>
-            {
-                args.Handled = true;
-                MessageBox.Show("操作未完成：\n" + args.Exception.Message + "\n\n已有记录不会被自动删除。", "屏幕时间", MessageBoxButton.OK, MessageBoxImage.Warning);
-            };
+            DispatcherUnhandledException += OnDispatcherUnhandledException;
             if (_controller.WidgetEnabled) UpdateWidgetMode();
             else if (!e.Args.Contains("--tray")) ShowPanel();
             _quietWidgetStart = false;
         }
         catch (Exception ex)
         {
+            AppLogger.Error("App", "Fatal error during application startup.", ex);
             MessageBox.Show("屏幕时间未能启动：\n" + ex.Message + "\n\n请保留 data 目录中的文件，再检查存储位置和权限。", "启动失败", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
+        }
+    }
+
+    private void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs args)
+    {
+        AppLogger.Error("Dispatcher", "Unhandled UI thread exception.", args.Exception);
+        args.Handled = true;
+        if (_shuttingDown) return;
+        if (Interlocked.Exchange(ref _uiErrorPrompting, 1) != 0) return;
+        try
+        {
+            ThemedDialog.ShowWarning(MainWindow, LocalizationManager.Get("App_Name"),
+                "操作未完成：\n" + args.Exception.Message + "\n\n错误详情已写入本地诊断日志，已有记录不会被自动删除。");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _uiErrorPrompting, 0);
+        }
+    }
+
+    private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs args)
+    {
+        var ex = args.ExceptionObject as Exception;
+        AppLogger.Error("AppDomain", $"Unhandled fatal exception (isTerminating={args.IsTerminating}).", ex);
+        try { _controller?.ShutdownSilently(); } catch { }
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs args)
+    {
+        AppLogger.Error("TaskScheduler", "Unobserved task exception.", args.Exception);
+        args.SetObserved();
+    }
+
+    private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
+    {
+        AppLogger.Info("App", $"Windows session ending (reason={e.ReasonSessionEnding}); flushing records silently.");
+        _shuttingDown = true;
+        try
+        {
+            _widget?.PrepareForExit();
+            _window?.PrepareForExit();
+            _controller?.ShutdownSilently();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("App", "Error during silent session-ending flush.", ex);
         }
     }
     private static string? Arg(string[] args, string name)
@@ -115,32 +129,52 @@ public partial class App : Application
         if (_controller == null) return;
         var menu = new TrayMenu(() => _controller.DarkMode);
         _trayMenu = menu;
-        menu.AddCommand("打开屏幕时间", "\uE8A7", (_, _) => ShowPanel());
-        _widgetItem = menu.AddCommand("显示小组件", "\uE8A9", (_, _) =>
+        _openItem = menu.AddCommand(LocalizationManager.Get("Tray_Open"), "\uE8A7", (_, _) => ShowPanel());
+        _widgetItem = menu.AddCommand(LocalizationManager.Get("Tray_Widget"), "\uE8A9", (_, _) =>
         {
             try { RevealWidget(); }
-            catch (Exception ex) { MessageBox.Show("组件设置未保存：" + ex.Message, "屏幕时间", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            catch (Exception ex) { ThemedDialog.ShowWarning(MainWindow, LocalizationManager.Get("App_Name"), "组件设置未保存：" + ex.Message); }
         });
-        menu.AddCommand("隐藏窗口，后台记录", "\uE921", (_, _) => RunInBackground());
-        _pauseItem = menu.AddCommand("开始记录", "\uE768", (_, _) => _controller.TogglePause());
+        _backgroundItem = menu.AddCommand(LocalizationManager.Get("Tray_Background"), "\uE921", (_, _) => RunInBackground());
+        _pauseItem = menu.AddCommand(LocalizationManager.Get("Tray_Start"), "\uE768", (_, _) => _controller.TogglePause());
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.AddCommand("打开数据文件夹", "\uE8B7", (_, _) => _controller.OpenDataDirectory());
-        menu.AddCommand("退出", "\uE8BB", (_, _) => _controller.Exit());
+        _dataItem = menu.AddCommand(LocalizationManager.Get("Tray_OpenData"), "\uE8B7", (_, _) => _controller.OpenDataDirectory());
+        _exitItem = menu.AddCommand(LocalizationManager.Get("Tray_Exit"), "\uE8BB", (_, _) => _controller.Exit());
         var icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? "ScreenTime.exe") ?? System.Drawing.SystemIcons.Application;
-        _tray = new Forms.NotifyIcon { Icon = icon, Text = "屏幕时间 · 尚未开始", Visible = true, ContextMenuStrip = menu };
+        _tray = new Forms.NotifyIcon { Icon = icon, Text = LocalizationManager.Get("App_Name"), Visible = true, ContextMenuStrip = menu };
         _tray.DoubleClick += (_, _) => ShowPanel();
         _controller.Updated += UpdateTray;
         UpdateTray();
     }
+    private void ShowReminderBalloon(WellnessReminderService.ReminderNotification notification)
+    {
+        if (_shuttingDown || _tray == null) return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_shuttingDown || _tray == null) return;
+            try
+            {
+                _tray.ShowBalloonTip(5000, notification.Title, notification.Message, Forms.ToolTipIcon.Info);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("Tray", "Failed to show wellness reminder balloon.", ex);
+            }
+        }));
+    }
     private void UpdateTray()
     {
         if (_controller == null || _tray == null || _pauseItem == null) return;
-        var text = "屏幕时间 · " + _controller.StatusText;
+        var text = LocalizationManager.Get("App_Name") + " · " + _controller.StatusText;
         _tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
         var recording = _controller.IsRecordingEnabled && !_controller.IsPaused;
-        _pauseItem.Text = recording ? "暂停记录" : _controller.IsRecordingEnabled ? "恢复记录" : "开始记录";
+        if (_openItem != null) _openItem.Text = LocalizationManager.Get("Tray_Open");
+        if (_widgetItem != null) { _widgetItem.Text = LocalizationManager.Get("Tray_Widget"); _widgetItem.Checked = _controller.WidgetEnabled; }
+        if (_backgroundItem != null) _backgroundItem.Text = LocalizationManager.Get("Tray_Background");
+        if (_dataItem != null) _dataItem.Text = LocalizationManager.Get("Tray_OpenData");
+        if (_exitItem != null) _exitItem.Text = LocalizationManager.Get("Tray_Exit");
+        _pauseItem.Text = recording ? LocalizationManager.Get("Tray_Pause") : _controller.IsRecordingEnabled ? LocalizationManager.Get("Tray_Resume") : LocalizationManager.Get("Tray_Start");
         _pauseItem.Glyph = recording ? "\uE769" : "\uE768";
-        if (_widgetItem != null) _widgetItem.Checked = _controller.WidgetEnabled;
     }
     private void UpdateWidgetMode()
     {
@@ -240,11 +274,17 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _shuttingDown = true;
+        AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+        SessionEnding -= OnSessionEnding;
+        DispatcherUnhandledException -= OnDispatcherUnhandledException;
         if (_controller != null)
         {
             _controller.Updated -= UpdateWidgetMode;
             _controller.Updated -= UpdateTray;
+            _controller.ReminderTriggered -= ShowReminderBalloon;
         }
+        LocalizationManager.LanguageChanged -= UpdateTray;
         _controller?.Dispose();
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
         _trayMenu?.Dispose();

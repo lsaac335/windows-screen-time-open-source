@@ -12,30 +12,39 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using Microsoft.Win32;
+using Forms = System.Windows.Forms;
 
 namespace ScreenTime
 {
     public partial class MainWindow : Window
     {
         private readonly IAppController _controller;
+        private readonly DispatcherTimer _toastTimer;
         private DateTime _selectedDate;
         private DateTime _lastToday;
         private bool _followToday = true;
-        private bool _isWeek;
+        private int _rangeDays = 1;
+        private bool IsMultiDay => _rangeDays > 1;
         private bool _showRawForeground;
         private bool _showVisible;
         private bool _ready;
         private bool _rendering;
         private bool? _lastDarkMode;
+        private string _lastLanguage = "";
         private string _page = "overview";
+        private string _selectedCategory = "all";
         private int _appPage;
         private string _lastAppSearch = "";
         private const int AppsPerPage = 25;
         private DaySummary? _summary;
-        private List<DaySummary> _week = new List<DaySummary>();
-        private DateTime? _cachedWeekEnd;
-        private List<DaySummary>? _cachedWeekPrefix;
+        private List<DaySummary> _rangeSummaries = new List<DaySummary>();
+        private DateTime? _cachedRangeEnd;
+        private int _cachedRangeDays;
+        private List<DaySummary>? _cachedRangePrefix;
+        private DateTime? _cachedPrevDate;
+        private DaySummary? _cachedPrevDay;
         private readonly Dictionary<StackPanel, Dictionary<string, AppRowView>> _rowCaches = new Dictionary<StackPanel, Dictionary<string, AppRowView>>();
         private static readonly string[] AppColors = { "#6373F2", "#34B89A", "#E5A04B", "#4A9CE8", "#D46E9E", "#7C8AA6" };
         public event Action? WidgetRequested;
@@ -45,53 +54,209 @@ namespace ScreenTime
         {
             _controller = controller;
             _selectedDate = _lastToday = controller.Today;
+            _toastTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2.8) };
+            _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ToastHost.Visibility = Visibility.Collapsed; };
             InitializeComponent();
             ConfigureNativeFrame();
             RestoreWindowBounds();
             AboutVersionText.Text = $"版本 {AppSettings.CurrentVersion} · 开源许可：MIT";
             FooterVersionText.Text = $"屏幕时间 {AppSettings.CurrentVersion} · 本地优先的 Windows 使用记录";
-            AppsBarChart.AppSelected += app => ShowAppDetails(app, _selectedDate, _isWeek);
+            AppsBarChart.AppSelected += app => ShowAppDetails(app, _selectedDate, _rangeDays);
             ThemeManager.Apply(this, _controller.DarkMode);
+            RebuildCategoryFilterOptions();
+            ApplyLocalization();
             DateSelector.SelectedDate = _selectedDate;
             DateSelector.DisplayDateEnd = _lastToday;
             _ready = true;
             _controller.Updated += Controller_Updated;
+            _controller.IconsUpdated += Controller_IconsUpdated;
+            LocalizationManager.LanguageChanged += OnLanguageChanged;
             Loaded += (_, _) => Render();
-            IsVisibleChanged += (_, _) => { if (IsVisible) Render(); };
+            IsVisibleChanged += (_, _) => { if (IsVisible && WindowState != WindowState.Minimized) Render(); };
             Closing += Window_Closing;
-            Closed += (_, _) => _controller.Updated -= Controller_Updated;
-            StateChanged += (_, _) => UpdateCaptionLayout();
+            Closed += (_, _) =>
+            {
+                _toastTimer.Stop();
+                _controller.Updated -= Controller_Updated;
+                _controller.IconsUpdated -= Controller_IconsUpdated;
+                LocalizationManager.LanguageChanged -= OnLanguageChanged;
+            };
+            StateChanged += (_, _) => { UpdateCaptionLayout(); if (IsVisible && WindowState != WindowState.Minimized) Render(); };
             SizeChanged += (_, _) => UpdateCaptionLayout();
             LocationChanged += (_, _) => UpdateCaptionLayout();
             DpiChanged += (_, _) => UpdateCaptionLayout();
-            PreviewKeyDown += (_, e) => { if (e.Key == Key.Q && (Keyboard.Modifiers & ModifierKeys.Control) != 0) { e.Handled = true; _controller.Exit(); } };
+            PreviewKeyDown += MainWindow_PreviewKeyDown;
+        }
+
+        private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            var mods = Keyboard.Modifiers;
+            if ((mods & ModifierKeys.Control) != 0)
+            {
+                if (e.Key == Key.Q) { e.Handled = true; _controller.Exit(); return; }
+                if (e.Key == Key.R) { e.Handled = true; Refresh_Click(this, new RoutedEventArgs()); return; }
+                if (e.Key == Key.F)
+                {
+                    e.Handled = true;
+                    _page = "apps";
+                    Render();
+                    SearchBox.Focus();
+                    SearchBox.SelectAll();
+                    return;
+                }
+                if (e.Key == Key.D1) { e.Handled = true; _page = "overview"; Render(); return; }
+                if (e.Key == Key.D2) { e.Handled = true; _page = "apps"; Render(); return; }
+                if (e.Key == Key.D3) { e.Handled = true; _page = "settings"; Render(); return; }
+            }
+            if (e.Key == Key.F5)
+            {
+                e.Handled = true;
+                Refresh_Click(this, new RoutedEventArgs());
+                return;
+            }
+            if ((mods & ModifierKeys.Alt) != 0)
+            {
+                var key = e.Key == Key.System ? e.SystemKey : e.Key;
+                if (key == Key.Left && _page != "settings") { e.Handled = true; PrevDate_Click(this, new RoutedEventArgs()); return; }
+                if (key == Key.Right && _page != "settings") { e.Handled = true; NextDate_Click(this, new RoutedEventArgs()); return; }
+            }
         }
 
         private void RestoreWindowBounds()
         {
-            var workArea = SystemParameters.WorkArea;
+            var areas = GetMonitorWorkingAreas();
+            var targetArea = areas.Count > 0 ? areas[0] : SystemParameters.WorkArea;
+            if (_controller.WindowLeft is double savedL && _controller.WindowTop is double savedT)
+            {
+                var probe = new Point(savedL + 40, savedT + 40);
+                var matched = areas.FirstOrDefault(a => a.Contains(probe));
+                if (!matched.IsEmpty) targetArea = matched;
+            }
+
             if (_controller.WindowWidth is double savedW && _controller.WindowHeight is double savedH &&
                 savedW >= MinWidth && savedH >= MinHeight)
             {
-                Width = Math.Min(savedW, workArea.Width);
-                Height = Math.Min(savedH, workArea.Height);
+                Width = Math.Min(savedW, targetArea.Width);
+                Height = Math.Min(savedH, targetArea.Height);
             }
             else
             {
-                Width = Math.Min(Width, workArea.Width);
-                Height = Math.Min(Height, workArea.Height);
+                Width = Math.Min(Width, targetArea.Width);
+                Height = Math.Min(Height, targetArea.Height);
             }
-            if (_controller.WindowLeft is double savedL && _controller.WindowTop is double savedT)
+
+            if (_controller.WindowLeft is double left && _controller.WindowTop is double top &&
+                areas.Any(a => a.Contains(new Point(left + 40, top + 40))))
             {
-                var virtualBounds = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
-                    SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-                if (virtualBounds.Contains(new Point(savedL + 40, savedT + 40)))
-                {
-                    WindowStartupLocation = WindowStartupLocation.Manual;
-                    Left = savedL;
-                    Top = savedT;
-                }
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Left = Math.Clamp(left, targetArea.Left, Math.Max(targetArea.Left, targetArea.Right - Width));
+                Top = Math.Clamp(top, targetArea.Top, Math.Max(targetArea.Top, targetArea.Bottom - Height));
             }
+        }
+
+        private List<Rect> GetMonitorWorkingAreas()
+        {
+            var fallbackDpi = VisualTreeHelper.GetDpi(this);
+            var primary = Forms.Screen.PrimaryScreen;
+            return Forms.Screen.AllScreens.OrderBy(s => s.DeviceName != primary?.DeviceName).Select(s =>
+            {
+                var scale = GetMonitorScale(s.Bounds.Left + s.Bounds.Width / 2, s.Bounds.Top + s.Bounds.Height / 2, fallbackDpi);
+                return new Rect(s.WorkingArea.Left / scale.X, s.WorkingArea.Top / scale.Y,
+                    s.WorkingArea.Width / scale.X, s.WorkingArea.Height / scale.Y);
+            }).ToList();
+        }
+
+        private static (double X, double Y) GetMonitorScale(int px, int py, DpiScale fallback)
+        {
+            try
+            {
+                var monitor = MonitorFromPoint(new WinPoint { X = px, Y = py }, 2);
+                if (monitor != IntPtr.Zero && GetDpiForMonitor(monitor, 0, out uint dpiX, out uint dpiY) == 0 && dpiX > 0 && dpiY > 0)
+                    return (dpiX / 96d, dpiY / 96d);
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return (fallback.DpiScaleX, fallback.DpiScaleY);
+        }
+
+        [StructLayout(LayoutKind.Sequential)] private struct WinPoint { public int X, Y; }
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(WinPoint pt, uint flags);
+        [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        private void ShowToast(string message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return;
+            ToastText.Text = message;
+            ToastHost.Visibility = Visibility.Visible;
+            _toastTimer.Stop();
+            _toastTimer.Start();
+        }
+
+        private void OnLanguageChanged()
+        {
+            if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(OnLanguageChanged)); return; }
+            ApplyLocalization();
+            if (IsVisible && WindowState != WindowState.Minimized) Render();
+        }
+
+        private void ApplyLocalization()
+        {
+            if (_lastLanguage == LocalizationManager.CurrentLanguage) return;
+            _lastLanguage = LocalizationManager.CurrentLanguage;
+            bool en = LocalizationManager.IsEnglish;
+            Title = en ? "ScreenTime · Local Screen Usage" : "屏幕时间 · Screen Time";
+            BrandTitleText.Text = LocalizationManager.Get("App_Name");
+            OverviewNav.Content = en ? "Overview" : "使用概览";
+            AppsNav.Content = LocalizationManager.Get("Nav_Apps");
+            SettingsNav.Content = LocalizationManager.Get("Nav_Settings");
+            TodayButton.Content = LocalizationManager.Get("Range_Today");
+            YesterdayButton.Content = LocalizationManager.Get("Range_Yesterday");
+            WeekButton.Content = LocalizationManager.Get("Range_Week");
+            MonthButton.Content = LocalizationManager.Get("Range_Month");
+            ActiveMetricButton.Content = AppsActiveMetric.Content = LocalizationManager.Get("Metric_Active");
+            ForegroundMetricButton.Content = AppsForegroundMetric.Content = LocalizationManager.Get("Metric_Foreground");
+            VisibleMetricButton.Content = AppsVisibleMetric.Content = LocalizationManager.Get("Metric_Visible");
+            ChartDetailsButton.Content = LocalizationManager.Get("Btn_Details");
+            TopAppsTitleText.Text = LocalizationManager.Get("Card_TopApps");
+            AllAppsLinkButton.Content = LocalizationManager.Get("Btn_All");
+            AppCompareTitleText.Text = LocalizationManager.Get("Card_AppCompare");
+            SearchPlaceholderText.Text = LocalizationManager.Get("Search_Placeholder");
+            SidebarWidgetButton.Content = en ? "Desktop Widget" : "桌面小组件";
+            SidebarExportButton.Content = en ? "Export CSV" : "导出 CSV";
+            SidebarLocalLabel.Text = en ? "Local Only" : "本地记录";
+            SettingsAppearanceHeading.Text = LocalizationManager.Get("Settings_Appearance");
+            SettingsWellnessHeading.Text = LocalizationManager.Get("Settings_Wellness");
+            SettingsDataHeading.Text = LocalizationManager.Get("Settings_Data");
+            OpenDataButton.Content = LocalizationManager.Get("Btn_OpenData");
+            ExportCsvButton.Content = LocalizationManager.Get("Btn_ExportCsv");
+            BackupButton.Content = LocalizationManager.Get("Btn_Backup");
+            RestoreButton.Content = LocalizationManager.Get("Btn_Restore");
+            ExportDiagButton.Content = LocalizationManager.Get("Btn_ExportDiag");
+            DeleteRangeButton.Content = LocalizationManager.Get("Btn_DeleteRange");
+            DeleteAllButton.Content = LocalizationManager.Get("Btn_DeleteAll");
+            ExitButton.Content = LocalizationManager.Get("Btn_Exit");
+            AboutVersionText.Text = en
+                ? $"Version {AppSettings.CurrentVersion} · MIT License"
+                : $"版本 {AppSettings.CurrentVersion} · 开源许可：MIT";
+            FooterVersionText.Text = en
+                ? $"ScreenTime {AppSettings.CurrentVersion} · Local-first Windows screen usage tracker"
+                : $"屏幕时间 {AppSettings.CurrentVersion} · 本地优先的 Windows 使用记录";
+            RebuildCategoryFilterOptions();
+        }
+
+        private void RebuildCategoryFilterOptions()
+        {
+            bool prevReady = _ready;
+            _ready = false;
+            bool en = LocalizationManager.IsEnglish;
+            string keep = _selectedCategory;
+            CategoryFilterBox.Items.Clear();
+            CategoryFilterBox.Items.Add(new ComboBoxItem { Content = LocalizationManager.Get("Category_All"), Tag = "all" });
+            foreach (var cat in AppCategoryCatalog.All)
+                CategoryFilterBox.Items.Add(new ComboBoxItem { Content = en ? cat.EnName : cat.ZhName, Tag = cat.Id });
+            CategoryFilterBox.SelectedValue = keep;
+            if (CategoryFilterBox.SelectedIndex < 0) CategoryFilterBox.SelectedIndex = 0;
+            _ready = prevReady;
         }
 
         public void ShowAndActivate()
@@ -107,7 +272,7 @@ namespace ScreenTime
         public void ShowDashboard()
         {
             _page = "overview";
-            SelectDate(_controller.Today, false);
+            SelectDate(_controller.Today, 1);
             ShowAndActivate();
         }
 
@@ -121,7 +286,15 @@ namespace ScreenTime
         private void Controller_Updated()
         {
             if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(Controller_Updated)); return; }
-            if (IsVisible) Render();
+            if (IsVisible && WindowState != WindowState.Minimized) Render();
+        }
+
+        private void Controller_IconsUpdated()
+        {
+            if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(Controller_IconsUpdated)); return; }
+            if (!IsVisible || WindowState == WindowState.Minimized || _summary == null || _rendering) return;
+            if (_page == "overview") RenderTopApps(_summary.Apps);
+            else if (_page == "apps") RenderAllApps(_summary.Apps);
         }
 
         private void Render()
@@ -145,6 +318,7 @@ namespace ScreenTime
                 {
                     if (_followToday) _selectedDate = today;
                     _lastToday = today;
+                    InvalidateWeekCache();
                 }
                 DateSelector.DisplayDateEnd = today;
                 if (DateSelector.SelectedDate != _selectedDate) DateSelector.SelectedDate = _selectedDate;
@@ -164,8 +338,11 @@ namespace ScreenTime
                 CurrentAppText.Text = !enabled ? "等待开始" : paused ? "已暂停" : string.IsNullOrWhiteSpace(_controller.CurrentAppName) ? "等待前台应用" : _controller.CurrentAppName;
                 DisplayStateText.Text = _controller.DisplayStateText;
                 WelcomePanel.Visibility = !enabled && _page != "settings" ? Visibility.Visible : Visibility.Collapsed;
-                ErrorBanner.Visibility = warning ? Visibility.Visible : Visibility.Collapsed;
-                ErrorText.Text = warning ? runtimeStatus + "。当前受影响区间不会推算为正常使用时间。" : "";
+                string? startupNotice = _controller.StartupNotice;
+                ErrorBanner.Visibility = warning || !string.IsNullOrEmpty(startupNotice) ? Visibility.Visible : Visibility.Collapsed;
+                ErrorText.Text = warning
+                    ? runtimeStatus + "。当前受影响区间不会推算为正常使用时间。" + (string.IsNullOrEmpty(startupNotice) ? "" : " " + startupNotice)
+                    : startupNotice ?? "";
                 ForegroundRuleText.Text = _controller.IdleFilterEnabled
                     ? "活跃时长按键鼠操作" + (_controller.MediaDetectionEnabled ? "、媒体推测" : "") + (_controller.GamepadDetectionEnabled ? "、手柄输入" : "") + "估算；空闲阈值为 " + _controller.IdleTimeoutMinutes + " 分钟。前台时长包含空闲。"
                     : "空闲过滤已关闭：之后记录的活跃时长与前台时长相同，仍只统计获得焦点的应用。";
@@ -192,8 +369,19 @@ namespace ScreenTime
                     IdleTimeoutSelector.IsEnabled = _controller.IdleFilterEnabled;
                     IdleRuleDescription.Text = "开启后，连续 " + _controller.IdleTimeoutMinutes + " 分钟无键鼠操作的后续区间会排除；前 " + _controller.IdleTimeoutMinutes + " 分钟仍计入活跃。前台时长与亮屏时长不受影响。\n\n下方可用媒体播放和手柄输入补充活动依据。阅读仍可能被判为空闲，可在应用详情单独调整规则。修改只影响之后的记录。";
                     ThemeSelector.SelectedValue = _controller.FollowSystemTheme ? "system" : _controller.DarkMode ? "dark" : "light";
+                    LanguageSelector.SelectedValue = _controller.Language;
                     TopmostCheck.IsChecked = _controller.AlwaysOnTop;
                     WidgetModeCheck.IsChecked = _controller.WidgetEnabled;
+                    BreakReminderCheck.IsChecked = _controller.BreakReminderEnabled;
+                    BreakReminderSelector.SelectedValue = _controller.BreakReminderMinutes.ToString(CultureInfo.InvariantCulture);
+                    BreakReminderSelector.IsEnabled = _controller.BreakReminderEnabled;
+                    int hiddenCount = _controller.HiddenAppCount;
+                    HiddenAppsStatusText.Text = hiddenCount == 0
+                        ? LocalizationManager.Pick("当前未隐藏任何应用；可在任意应用详情页选择隐藏，不影响原始记录。", "No hidden apps. Hide any app from its detail dialog without deleting raw data.")
+                        : LocalizationManager.Pick($"当前已在榜单中隐藏 {hiddenCount} 个应用（原始数据保留）。", $"{hiddenCount} app(s) hidden from rankings (raw data preserved).");
+                    ClearHiddenAppsButton.IsEnabled = hiddenCount > 0;
+                    DetailRetentionSelector.SelectedValue = _controller.DetailRetentionDays.ToString(CultureInfo.InvariantCulture);
+                    SummaryRetentionSelector.SelectedValue = _controller.SummaryRetentionDays.ToString(CultureInfo.InvariantCulture);
                     DataPathText.Text = _controller.DataDirectory;
                     TimeZoneText.Text = "统计时区：" + _controller.TimeZoneId + "（固定，不随系统校时重排历史）";
                     SelectedRangeText.Text = "当前选定范围：" + RangeText() + "。删除历史不会停止之后的记录。";
@@ -202,20 +390,25 @@ namespace ScreenTime
                 ActiveMetricButton.IsChecked = AppsActiveMetric.IsChecked = !_showRawForeground && !_showVisible;
                 ForegroundMetricButton.IsChecked = AppsForegroundMetric.IsChecked = _showRawForeground;
                 VisibleMetricButton.IsChecked = AppsVisibleMetric.IsChecked = _showVisible;
-                TodayButton.IsChecked = !_isWeek && _selectedDate == today;
-                YesterdayButton.IsChecked = !_isWeek && _selectedDate == today.AddDays(-1);
-                WeekButton.IsChecked = _isWeek;
+                TodayButton.IsChecked = _rangeDays == 1 && _selectedDate == today;
+                YesterdayButton.IsChecked = _rangeDays == 1 && _selectedDate == today.AddDays(-1);
+                WeekButton.IsChecked = _rangeDays == 7;
+                MonthButton.IsChecked = _rangeDays == 30;
 
-                if (_isWeek)
+                if (IsMultiDay)
                 {
-                    _week = GetWeekCached(_selectedDate, today);
-                    _summary = Combine(_week);
+                    _rangeSummaries = GetRangeCached(_selectedDate, _rangeDays, today);
+                    _summary = Combine(_rangeSummaries, _rangeDays);
                 }
                 else _summary = _controller.GetDay(_selectedDate);
                 var summary = _summary;
                 MetricHintText.Text = _showVisible ? "允许多应用并行累计；表示展示，不代表关注" : _showRawForeground ? "包括空闲；只计获得焦点的应用" : "扣除超出阈值的空闲，是活跃估计值";
                 if (_page == "apps") { RenderAllApps(summary.Apps); return; }
-                HeroMetricHeading.Text = _isWeek ? "近 7 天活跃" : _selectedDate == today ? "今日活跃" : _selectedDate.ToString("M月d日") + "活跃";
+                bool en = LocalizationManager.IsEnglish;
+                HeroMetricHeading.Text = _rangeDays == 30 ? (en ? "30-Day Active" : "近 30 天活跃")
+                    : _rangeDays == 7 ? (en ? "7-Day Active" : "近 7 天活跃")
+                    : _selectedDate == today ? (en ? "Today Active" : "今日活跃")
+                    : (en ? _selectedDate.ToString("MMM d Active", CultureInfo.InvariantCulture) : _selectedDate.ToString("M月d日") + "活跃");
                 DurationTypography.Set(ScreenValue, summary.HasData ? FormatDuration(summary.ScreenSeconds) : "—");
                 DurationTypography.Set(ForegroundValue, summary.HasData ? FormatDuration(summary.ForegroundSeconds) : "—");
                 OverviewRing.SetUsage(summary.ForegroundSeconds, summary.ScreenSeconds, summary.HasData);
@@ -225,24 +418,26 @@ namespace ScreenTime
                 RawForegroundCaption.Text = summary.HasLegacyActivity ? "≥ 旧记录下限" : "含空闲";
                 HeroSecondarySummary.Text = _controller.IdleFilterEnabled ? "已排除空闲 · 不含本软件" : "空闲过滤已关闭 · 不含本软件";
                 TopAppsCaption.Text = "按" + MetricName + "时长排序";
-                ChartMetricLegend.Text = "亮屏 / " + MetricName;
+                ChartMetricLegend.Text = (en ? "Screen / " : "亮屏 / ") + MetricName;
                 MainChart.MetricLabel = MetricName;
                 MainChart.MetricIsLowerBound = _showRawForeground && summary.HasLegacyActivity;
                 bool chartHasData = summary.HasData || (_showVisible && summary.VisibilityObservedSeconds > 0);
-                if (_isWeek)
+                if (IsMultiDay)
                 {
-                    ChartTitle.Text = "最近七天的使用分布";
+                    ChartTitle.Text = _rangeDays == 30 ? LocalizationManager.Get("Card_MonthUsage") : LocalizationManager.Get("Card_WeekUsage");
                     ChartCaption.Text = RangeText() + " · 亮屏与" + MetricName + "时长";
-                    MainChart.SetPeriodNotes(BuildWeekPeriodNotes(_week));
-                    MainChart.SetData(_week.Select(d => d.ScreenSeconds).ToArray(), _week.Select(MetricTotal).ToArray(),
-                        _week.Select(d => DateTime.TryParse(d.Date, out var date) ? date.ToString("M/d") : d.Date).ToArray(), chartHasData);
-                    SetWeekCoverage(MainChart, _week);
-                    int valid = _week.Count(d => d.HasData);
-                    CoverageText.Text = valid == 0 ? "这段时间还没有可用记录，灰纹表示未记录。" : "已记录 " + valid + "/7 天。灰纹为未记录或部分记录的日期，不能视为完整全天数据。";
+                    MainChart.SetPeriodNotes(BuildWeekPeriodNotes(_rangeSummaries));
+                    MainChart.SetData(_rangeSummaries.Select(d => d.ScreenSeconds).ToArray(), _rangeSummaries.Select(MetricTotal).ToArray(),
+                        _rangeSummaries.Select(d => DateTime.TryParse(d.Date, out var date) ? date.ToString("M/d") : d.Date).ToArray(), chartHasData);
+                    SetWeekCoverage(MainChart, _rangeSummaries);
+                    int valid = _rangeSummaries.Count(d => d.HasData);
+                    CoverageText.Text = valid == 0
+                        ? "这段时间还没有可用记录，灰纹表示未记录。"
+                        : $"已记录 {valid}/{_rangeDays} 天 · 悬停柱条查看每日亮屏与常用应用。";
                 }
                 else
                 {
-                    ChartTitle.Text = "分时使用";
+                    ChartTitle.Text = LocalizationManager.Get("Card_HourlyUsage");
                     ChartCaption.Text = _selectedDate.ToString("M 月 d 日") + " · 亮屏与" + MetricName + "时长";
                     bool detail = summary.HasHourlyDetails;
                     MainChart.SetPeriodNotes(detail ? BuildHourlyPeriodNotes(summary) : null);
@@ -266,39 +461,77 @@ namespace ScreenTime
             finally { _rendering = false; }
         }
 
-        private List<DaySummary> GetWeekCached(DateTime endingDate, DateTime today)
+        private List<DaySummary> GetRangeCached(DateTime endingDate, int rangeDays, DateTime today)
         {
-            if (_cachedWeekEnd == endingDate.Date && _cachedWeekPrefix != null && _cachedWeekPrefix.Count == 6)
+            int prefixLen = rangeDays - 1;
+            if (_cachedRangeEnd == endingDate.Date && _cachedRangeDays == rangeDays &&
+                _cachedRangePrefix != null && _cachedRangePrefix.Count == prefixLen)
             {
-                var result = new List<DaySummary>(7);
-                result.AddRange(_cachedWeekPrefix);
+                var result = new List<DaySummary>(rangeDays);
+                result.AddRange(_cachedRangePrefix);
                 result.Add(_controller.GetDay(endingDate));
                 return result;
             }
-            var full = _controller.GetWeek(endingDate);
-            if (endingDate.Date == today.Date && full.Count == 7)
+            var full = _controller.GetRange(endingDate.Date.AddDays(-prefixLen), endingDate.Date);
+            if (endingDate.Date == today.Date && full.Count == rangeDays)
             {
-                _cachedWeekEnd = endingDate.Date;
-                _cachedWeekPrefix = full.Take(6).ToList();
+                _cachedRangeEnd = endingDate.Date;
+                _cachedRangeDays = rangeDays;
+                _cachedRangePrefix = full.Take(prefixLen).ToList();
             }
             else
             {
-                _cachedWeekEnd = null;
-                _cachedWeekPrefix = null;
+                _cachedRangeEnd = null;
+                _cachedRangeDays = 0;
+                _cachedRangePrefix = null;
             }
             return full;
         }
 
-        private void InvalidateWeekCache() { _cachedWeekEnd = null; _cachedWeekPrefix = null; }
+        private void InvalidateWeekCache()
+        {
+            _cachedRangeEnd = null;
+            _cachedRangeDays = 0;
+            _cachedRangePrefix = null;
+            _cachedPrevDate = null;
+            _cachedPrevDay = null;
+        }
 
         private void UpdateTrendPill(DaySummary summary)
         {
-            if (_isWeek || !summary.HasData || summary.ForegroundSeconds < 60)
+            if (IsMultiDay)
+            {
+                var validDays = _rangeSummaries.Where(d => d.HasData).ToList();
+                if (validDays.Count == 0)
+                {
+                    TrendPill.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                double dailyAvg = validDays.Average(d => d.ForegroundSeconds);
+                TrendText.Text = LocalizationManager.Pick($"日均 {FormatDuration(dailyAvg)}", $"Avg {FormatDuration(dailyAvg)}/d");
+                TrendPill.Background = ThemeManager.GetBrush("AccentSoft");
+                TrendText.Foreground = ThemeManager.GetBrush("AccentText");
+                var weekdays = validDays.Where(d => DateTime.TryParse(d.Date, out var dt) && dt.DayOfWeek is >= DayOfWeek.Monday and <= DayOfWeek.Friday).ToList();
+                var weekends = validDays.Where(d => DateTime.TryParse(d.Date, out var dt) && dt.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday).ToList();
+                string tip = $"有记录 {validDays.Count}/{_rangeDays} 天 · 活跃日均 {FormatDuration(dailyAvg)}";
+                if (weekdays.Count > 0) tip += $"\n工作日日均：{FormatDuration(weekdays.Average(d => d.ForegroundSeconds))}";
+                if (weekends.Count > 0) tip += $"\n周末日均：{FormatDuration(weekends.Average(d => d.ForegroundSeconds))}";
+                TrendPill.ToolTip = tip;
+                TrendPill.Visibility = Visibility.Visible;
+                return;
+            }
+            if (!summary.HasData || summary.ForegroundSeconds < 60)
             {
                 TrendPill.Visibility = Visibility.Collapsed;
                 return;
             }
-            var prev = _controller.GetDay(_selectedDate.AddDays(-1));
+            DateTime prevDate = _selectedDate.AddDays(-1);
+            if (_cachedPrevDate != prevDate || _cachedPrevDay == null)
+            {
+                _cachedPrevDate = prevDate;
+                _cachedPrevDay = _controller.GetDay(prevDate);
+            }
+            var prev = _cachedPrevDay;
             if (!prev.HasData || prev.ForegroundSeconds < 60)
             {
                 TrendPill.Visibility = Visibility.Collapsed;
@@ -308,19 +541,19 @@ namespace ScreenTime
             int pct = (int)Math.Round(delta * 100);
             if (Math.Abs(pct) <= 2)
             {
-                TrendText.Text = "与前一日持平";
+                TrendText.Text = LocalizationManager.Pick("与前一日持平", "Same as prev day");
                 TrendPill.Background = ThemeManager.GetBrush("StatusIdleBackground");
                 TrendText.Foreground = ThemeManager.GetBrush("Muted");
             }
             else if (pct > 0)
             {
-                TrendText.Text = $"较前一日 +{pct}%";
+                TrendText.Text = LocalizationManager.Pick($"较前一日 +{pct}%", $"+{pct}% vs prev");
                 TrendPill.Background = ThemeManager.GetBrush("StatusWarningBackground");
                 TrendText.Foreground = ThemeManager.GetBrush("StatusWarning");
             }
             else
             {
-                TrendText.Text = $"较前一日 {pct}%";
+                TrendText.Text = LocalizationManager.Pick($"较前一日 {pct}%", $"{pct}% vs prev");
                 TrendPill.Background = ThemeManager.GetBrush("StatusGoodBackground");
                 TrendText.Foreground = ThemeManager.GetBrush("StatusGood");
             }
@@ -360,7 +593,7 @@ namespace ScreenTime
             return notes;
         }
 
-        private static DaySummary Combine(List<DaySummary> days)
+        private static DaySummary Combine(List<DaySummary> days, int expectedDays = 7)
         {
             var apps = days.SelectMany(d => d.Apps).GroupBy(a => a.AppId, StringComparer.OrdinalIgnoreCase).Select(g => new AppUsage { AppId = g.Key, Name = g.Last().Name, Seconds = g.Sum(a => a.Seconds), ForegroundSeconds = g.Sum(a => a.ForegroundSeconds), VisibleSeconds = g.Sum(a => a.VisibleSeconds), MediaSeconds = g.Sum(a => a.MediaSeconds), GamepadSeconds = g.Sum(a => a.GamepadSeconds) }).OrderByDescending(a => a.Seconds).ToList();
             double foreground = days.Sum(d => d.ForegroundSeconds);
@@ -375,7 +608,7 @@ namespace ScreenTime
                 ForegroundHourly = SumHours(days.Select(d => d.ForegroundHourly)), RawForegroundHourly = SumHours(days.Select(d => d.RawForegroundHourly)),
                 ScreenHourly = SumHours(days.Select(d => d.ScreenHourly)), ObservedHourly = SumHours(days.Select(d => d.ObservedHourly)), UnknownHourly = SumHours(days.Select(d => d.UnknownHourly)),
                 AppHourly = SumAppHours(days.Select(d => d.AppHourly)), AppForegroundHourly = SumAppHours(days.Select(d => d.AppForegroundHourly)),
-                HasData = days.Any(d => d.HasData), HasGaps = days.Any(d => d.HasGaps) || days.Count(d => d.HasData) < 7,
+                HasData = days.Any(d => d.HasData), HasGaps = days.Any(d => d.HasGaps) || days.Count(d => d.HasData) < expectedDays,
                 HasHourlyDetails = days.All(d => d.HasHourlyDetails), FirstRecorded = days.Min(d => d.FirstRecorded), LastRecorded = days.Max(d => d.LastRecorded)
             };
         }
@@ -397,14 +630,73 @@ namespace ScreenTime
 
         private void RenderTopApps(List<AppUsage> apps)
         {
-            UpdateAppList(TopAppsHost, apps.Where(a => AppSeconds(a) > 0).OrderByDescending(AppSeconds).Take(6).ToList(), false, _showVisible ? "此范围暂无可见时间" : "应用使用记录会出现在这里", _showVisible ? "仅记录升级后采集到的窗口状态，历史无法补算。" : "开始记录后，试着切换几个软件。");
+            var visible = apps.Where(a => !_controller.IsAppHidden(a.AppId) && AppSeconds(a) > 0)
+                .OrderByDescending(AppSeconds).ToList();
+            RenderCategoryBreakdown(visible);
+            UpdateAppList(TopAppsHost, visible.Take(6).ToList(), false,
+                _showVisible ? "此范围暂无可见时间" : "应用使用记录会出现在这里",
+                _showVisible ? "仅记录升级后采集到的窗口状态，历史无法补算。" : "开始记录后，试着切换几个软件。");
+        }
+
+        private void RenderCategoryBreakdown(List<AppUsage> visibleApps)
+        {
+            double total = visibleApps.Sum(AppSeconds);
+            if (total <= 1)
+            {
+                CategoryBreakdownPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+            var grouped = visibleApps
+                .GroupBy(a => _controller.GetAppCategory(a.AppId, a.Name), StringComparer.OrdinalIgnoreCase)
+                .Select(g => (Info: AppCategoryCatalog.GetInfo(g.Key), Seconds: g.Sum(AppSeconds)))
+                .Where(x => x.Seconds > 0.5)
+                .OrderByDescending(x => x.Seconds)
+                .ToList();
+            if (grouped.Count == 0)
+            {
+                CategoryBreakdownPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+            CategoryBarGrid.ColumnDefinitions.Clear();
+            CategoryBarGrid.Children.Clear();
+            CategoryLegendPanel.Children.Clear();
+            bool en = LocalizationManager.IsEnglish;
+            for (int i = 0; i < grouped.Count; i++)
+            {
+                var item = grouped[i];
+                double share = item.Seconds / total;
+                CategoryBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, share), GridUnitType.Star) });
+                var seg = new Border
+                {
+                    Background = ThemeManager.LegacyBrush(item.Info.ColorHex),
+                    Margin = i > 0 ? new Thickness(1.5, 0, 0, 0) : new Thickness(0),
+                    ToolTip = $"{(en ? item.Info.EnName : item.Info.ZhName)} · {FormatDuration(item.Seconds)} ({share:P0})"
+                };
+                Grid.SetColumn(seg, i);
+                CategoryBarGrid.Children.Add(seg);
+            }
+            foreach (var item in grouped.Take(4))
+            {
+                double share = item.Seconds / total;
+                var legend = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 2), ToolTip = $"{(en ? item.Info.EnName : item.Info.ZhName)} · {FormatDuration(item.Seconds)}" };
+                legend.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = ThemeManager.LegacyBrush(item.Info.ColorHex), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+                var txt = new TextBlock { Text = $"{(en ? item.Info.EnName : item.Info.ZhName)} {share:P0}", FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center };
+                txt.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                legend.Children.Add(txt);
+                CategoryLegendPanel.Children.Add(legend);
+            }
+            CategoryBreakdownPanel.Visibility = Visibility.Visible;
         }
 
         private void RenderAllApps(List<AppUsage> apps)
         {
             string search = SearchBox.Text?.Trim() ?? "";
             if (search != _lastAppSearch) { _appPage = 0; _lastAppSearch = search; }
-            var filtered = apps.Where(a => AppSeconds(a) > 0 && a.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)).OrderByDescending(AppSeconds).ToList();
+            var visibleApps = apps.Where(a => !_controller.IsAppHidden(a.AppId) && AppSeconds(a) > 0).ToList();
+            var filtered = visibleApps.Where(a =>
+                a.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase) &&
+                (_selectedCategory == "all" || string.Equals(_controller.GetAppCategory(a.AppId, a.Name), _selectedCategory, StringComparison.OrdinalIgnoreCase)))
+                .OrderByDescending(AppSeconds).ToList();
             int pages = Math.Max(1, (filtered.Count + AppsPerPage - 1) / AppsPerPage);
             _appPage = Math.Clamp(_appPage, 0, pages - 1);
             AppPages.Visibility = pages > 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -412,15 +704,16 @@ namespace ScreenTime
             PreviousAppPage.IsEnabled = _appPage > 0;
             NextAppPage.IsEnabled = _appPage + 1 < pages;
             AppDurationHeading.Text = MetricName + "时长";
-            AppCountText.Text = (search.Length > 0 ? "匹配 " + filtered.Count + " / " : "") + "共 " + apps.Count + " 个应用与系统条目 · 按" + MetricName + "时长排序";
-            AppBarCaptionText.Text = RangeText() + " · " + MetricName + "时长 · " + (filtered.Count == 0 ? (search.Length > 0 ? "没有匹配的应用" : "暂无应用记录") : "显示前 " + Math.Min(AppUsageBarChart.MaximumRows, filtered.Count) + " 个");
-            AppsBarChart.SetApps(filtered, search.Length > 0 ? "没有匹配的应用，试试其他名称。" : "这段时间还没有应用使用记录。开启记录后切换几个软件即可查看。",
+            bool hasFilter = search.Length > 0 || _selectedCategory != "all";
+            AppCountText.Text = (hasFilter ? "匹配 " + filtered.Count + " / " : "") + "共 " + visibleApps.Count + " 个应用与系统条目 · 按" + MetricName + "时长排序";
+            AppBarCaptionText.Text = RangeText() + " · " + MetricName + "时长 · " + (filtered.Count == 0 ? (hasFilter ? "没有匹配的应用" : "暂无应用记录") : "显示前 " + Math.Min(AppUsageBarChart.MaximumRows, filtered.Count) + " 个");
+            AppsBarChart.SetApps(filtered, hasFilter ? "没有匹配的应用，试试其他筛选条件。" : "这段时间还没有应用使用记录。开启记录后切换几个软件即可查看。",
                 _showRawForeground, _summary?.HasLegacyActivity == true, _summary == null ? 0 : MetricTotal(_summary), _showVisible, _controller.GetAppIcon);
             AppBarCoverageText.Text = "柱条从零起按时长比较，占比按所选范围全部应用计算，不含本软件。点击柱条查看详情。" +
                 (_summary?.HasGaps == true ? " 仅含实际已记录区间，未记录时段不代表零使用。" : "") +
                 (_showRawForeground && _summary?.HasLegacyActivity == true ? " 前台柱条为已知下限，占比也仅按已知时长计算。" : "");
             if (_showVisible) AppBarCoverageText.Text = VisibilityExplanation + " 占比按应用可见时间之和计算。已采集窗口状态 " + FormatDuration(_summary?.VisibilityObservedSeconds ?? 0) + "；旧记录无法补算。";
-            UpdateAppList(AllAppsHost, filtered.Skip(_appPage * AppsPerPage).Take(AppsPerPage).ToList(), true, search.Length > 0 ? "没有找到匹配的应用" : "这段时间还没有应用记录", search.Length > 0 ? "试试其他名称。" : "开启记录后，前台软件会自动出现在这里。");
+            UpdateAppList(AllAppsHost, filtered.Skip(_appPage * AppsPerPage).Take(AppsPerPage).ToList(), true, hasFilter ? "没有找到匹配的应用" : "这段时间还没有应用记录", hasFilter ? "试试其他名称或分类。" : "开启记录后，前台软件会自动出现在这里。");
         }
         private void PreviousApps_Click(object sender, RoutedEventArgs e) { _appPage = Math.Max(0, _appPage - 1); Render(); }
         private void NextApps_Click(object sender, RoutedEventArgs e) { _appPage++; Render(); }
@@ -513,7 +806,7 @@ namespace ScreenTime
                 stack.Children.Add(row.Track);
 
                 row.Button = new Button { Content = stack, Style = (Style)FindResource("RowButton"), Padding = new Thickness(6, 2, 6, 2), HorizontalContentAlignment = HorizontalAlignment.Stretch };
-                row.Button.Click += (_, _) => { if (row.Button.Tag is AppUsage current) ShowAppDetails(current, compact ? _controller.Today : _selectedDate, !compact && _isWeek); };
+                row.Button.Click += (_, _) => { if (row.Button.Tag is AppUsage current) ShowAppDetails(current, compact ? _controller.Today : _selectedDate, compact ? 1 : _rangeDays); };
                 return row;
             }
 
@@ -534,7 +827,7 @@ namespace ScreenTime
             Typography.SetNumeralAlignment(row.PercentText, FontNumeralAlignment.Tabular);
             Grid.SetColumn(row.PercentText, 3); grid.Children.Add(row.PercentText);
             row.Button = new Button { Content = grid, Style = (Style)FindResource("RowButton"), Padding = new Thickness(6, 2, 6, 2), HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            row.Button.Click += (_, _) => { if (row.Button.Tag is AppUsage current) ShowAppDetails(current, compact ? _controller.Today : _selectedDate, !compact && _isWeek); };
+            row.Button.Click += (_, _) => { if (row.Button.Tag is AppUsage current) ShowAppDetails(current, compact ? _controller.Today : _selectedDate, compact ? 1 : _rangeDays); };
             return row;
         }
 
@@ -622,264 +915,21 @@ namespace ScreenTime
                 _showVisible && !chart.ForegroundOnly ? days.Select(d => d.ObservedSeconds).ToArray() : null);
         }
 
-        private void ShowAppDetails(AppUsage app, DateTime selectedDate, bool isWeek)
+        private void ShowAppDetails(AppUsage app, DateTime selectedDate, int rangeDays)
         {
             Safe(() =>
             {
-                var days = _controller.GetWeek(selectedDate);
+                bool multiDay = rangeDays > 1;
+                var weekDays = _controller.GetWeek(selectedDate);
                 var day = _controller.GetDay(selectedDate);
-                var selected = isWeek ? Combine(days) : day;
-                var selectedApp = selected.Apps.FirstOrDefault(a => string.Equals(a.AppId, app.AppId, StringComparison.OrdinalIgnoreCase)) ?? app;
-
-                var dialog = new Window
-                {
-                    Owner = this,
-                    Title = app.Name + " · 使用详情",
-                    Width = 680,
-                    Height = 690,
-                    MinWidth = 540,
-                    MinHeight = 460,
-                    WindowStyle = WindowStyle.None,
-                    ResizeMode = ResizeMode.CanResize,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                    ShowInTaskbar = false,
-                    UseLayoutRounding = true,
-                    FontFamily = FontFamily,
-                    FontSize = 13
-                };
-                TextOptions.SetTextFormattingMode(dialog, TextFormattingMode.Display);
-                var chrome = new WindowChrome
-                {
-                    CaptionHeight = 40,
-                    ResizeBorderThickness = new Thickness(6),
-                    CornerRadius = new CornerRadius(10),
-                    GlassFrameThickness = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? new Thickness(1) : new Thickness(0),
-                    UseAeroCaptionButtons = false
-                };
-                WindowChrome.SetWindowChrome(dialog, chrome);
-                if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
-                {
-                    dialog.SourceInitialized += (_, _) =>
-                    {
-                        int pref = 2;
-                        DwmSetWindowAttribute(new WindowInteropHelper(dialog).Handle, 33, ref pref, sizeof(int));
-                    };
-                }
-                dialog.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("Theme.xaml", UriKind.Relative) });
-                dialog.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("Caption.xaml", UriKind.Relative) });
-                ThemeManager.Apply(dialog, _controller.DarkMode);
-
-                var root = new Grid();
-                root.SetResourceReference(Grid.BackgroundProperty, "GlassBackdrop");
-                root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(40) });
-                root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-                var edgeDepth = new Border { IsHitTestVisible = false };
-                edgeDepth.SetResourceReference(Border.BackgroundProperty, "MainWindowEdgeDepth");
-                Grid.SetRowSpan(edgeDepth, 2);
-                root.Children.Add(edgeDepth);
-
-                // Custom glass title bar
-                var captionBorder = new Border { BorderThickness = new Thickness(0, 0, 0, 1) };
-                captionBorder.SetResourceReference(Border.BorderBrushProperty, "GlassInset");
-                var captionGrid = new Grid();
-                captionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                captionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var captionTitle = new TextBlock { Text = app.Name + " · 使用详情", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 12, 0), TextTrimming = TextTrimming.CharacterEllipsis, IsHitTestVisible = false };
-                captionTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-                captionGrid.Children.Add(captionTitle);
-                var closePath = new Path { Width = 10, Height = 10, Data = Geometry.Parse("M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5"), StrokeThickness = 1 };
-                closePath.SetResourceReference(Path.StrokeProperty, "Ink");
-                var closeBtn = new Button { Content = closePath, Height = 40, Style = (Style)dialog.FindResource("CaptionCloseButton"), ToolTip = "关闭" };
-                WindowChrome.SetIsHitTestVisibleInChrome(closeBtn, true);
-                closeBtn.Click += (_, _) => dialog.Close();
-                Grid.SetColumn(closeBtn, 1);
-                captionGrid.Children.Add(closeBtn);
-                captionBorder.Child = captionGrid;
-                root.Children.Add(captionBorder);
-
-                var panel = new StackPanel { Margin = new Thickness(20, 14, 20, 20) };
-
-                // Hero header card with icon + name + 3 KPI cards
-                var heroCard = new Border { Style = (Style)dialog.FindResource("Card"), CornerRadius = new CornerRadius(20), Padding = new Thickness(18, 16, 18, 16), Margin = new Thickness(0, 0, 0, 12) };
-                heroCard.SetResourceReference(Border.BackgroundProperty, "GlassHero");
-                heroCard.SetResourceReference(Border.BorderBrushProperty, "GlassEdge");
-                var heroStack = new StackPanel();
-                var headerGrid = new Grid { Margin = new Thickness(0, 0, 0, 14) };
-                headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
-                headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var iconBox = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(10), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-                ImageSource? appIcon = null;
-                try { appIcon = _controller.GetAppIcon(selectedApp.AppId ?? "unknown-app"); } catch { }
-                if (appIcon != null)
-                {
-                    iconBox.Child = new Image { Source = appIcon, Width = 30, Height = 30, Stretch = Stretch.Uniform };
-                }
-                else
-                {
-                    string color = AppColors[(int)((uint)StableHash(selectedApp.AppId ?? app.Name) % AppColors.Length)];
-                    iconBox.Background = Brush(color);
-                    iconBox.Child = new TextBlock { Text = app.Name.Substring(0, Math.Min(app.Name.Length, app.Name[0] <= 127 ? 2 : 1)).ToUpperInvariant(), Foreground = Brushes.White, FontSize = 13, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                }
-                headerGrid.Children.Add(iconBox);
-
-                var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                titleStack.Children.Add(new TextBlock { Text = app.Name, FontSize = 20, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-                string range = isWeek ? selectedDate.AddDays(-6).ToString("yyyy/M/d") + " — " + selectedDate.ToString("M/d") : selectedDate.ToString("yyyy/M/d");
-                var rangeBlock = new TextBlock { Text = range, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) };
-                rangeBlock.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                titleStack.Children.Add(rangeBlock);
-                Grid.SetColumn(titleStack, 1);
-                headerGrid.Children.Add(titleStack);
-                heroStack.Children.Add(headerGrid);
-
-                // 3 side-by-side KPI mini cards
-                var kpiGrid = new Grid();
-                kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
-                kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
-                kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-                Border KpiCard(string label, string value, string caption, bool accent)
-                {
-                    var card = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(13, 10, 13, 10), BorderThickness = new Thickness(1) };
-                    card.SetResourceReference(Border.BackgroundProperty, accent ? "AccentSoft" : "GlassControl");
-                    card.SetResourceReference(Border.BorderBrushProperty, accent ? "GlassEdge" : "GlassCardEdge");
-                    var st = new StackPanel();
-                    var lb = new TextBlock { Text = label, FontSize = 11.5 };
-                    lb.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                    var val = new TextBlock { Text = value, FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 3, 0, 2) };
-                    val.SetResourceReference(TextBlock.ForegroundProperty, accent ? "AccentText" : "Ink");
-                    Typography.SetNumeralAlignment(val, FontNumeralAlignment.Tabular);
-                    var cap = new TextBlock { Text = caption, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis };
-                    cap.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
-                    st.Children.Add(lb); st.Children.Add(val); st.Children.Add(cap);
-                    card.Child = st;
-                    return card;
-                }
-
-                var activeCard = KpiCard("活跃时长", FormatDuration(selectedApp.Seconds), "已扣除空闲", true);
-                var fgCard = KpiCard("前台时长", FormatForegroundDuration(selectedApp.ForegroundSeconds, selected.HasLegacyActivity), "包含空闲时段", false);
-                var visCard = KpiCard("可见时长", selected.VisibilityObservedSeconds > 0 ? FormatDuration(selectedApp.VisibleSeconds) : "—", selected.VisibilityObservedSeconds > 0 ? "多窗口并行估算" : "尚未采集", false);
-                Grid.SetColumn(activeCard, 0); Grid.SetColumn(fgCard, 2); Grid.SetColumn(visCard, 4);
-                kpiGrid.Children.Add(activeCard); kpiGrid.Children.Add(fgCard); kpiGrid.Children.Add(visCard);
-                heroStack.Children.Add(kpiGrid);
-
-                var evidenceText = new TextBlock
-                {
-                    Text = "补充计时：媒体推测 " + FormatDuration(selectedApp.MediaSeconds) + " · 手柄输入 " + FormatDuration(selectedApp.GamepadSeconds) + "（已计入活跃，不重复累加）",
-                    FontSize = 11,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 10, 0, 0)
-                };
-                evidenceText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                heroStack.Children.Add(evidenceText);
-                if (selected.HasLegacyActivity)
-                {
-                    var leg = new TextBlock { Text = LegacyActivityExplanation, FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
-                    leg.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
-                    heroStack.Children.Add(leg);
-                }
-                heroCard.Child = heroStack;
-                panel.Children.Add(heroCard);
-
-                // Idle rule card
-                var ruleCard = new Border { Style = (Style)dialog.FindResource("Card"), Padding = new Thickness(16, 13, 16, 13), Margin = new Thickness(0, 0, 0, 12) };
-                var ruleGrid = new Grid();
-                ruleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                ruleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var ruleInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-                ruleInfo.Children.Add(new TextBlock { Text = "此应用的空闲规则", FontSize = 13.5, FontWeight = FontWeights.SemiBold });
-                var ruleHint = new TextBlock { Text = "仅在启用空闲过滤时生效，只影响之后的记录；始终计时不含后台与锁屏。", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
-                ruleHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                ruleInfo.Children.Add(ruleHint);
-                ruleGrid.Children.Add(ruleInfo);
-
-                var idleSelector = new ComboBox { Width = 205, Height = 32, VerticalAlignment = VerticalAlignment.Center, Style = (Style)FindResource("IdleRuleSelector") };
-                int? selectedMinutes = _controller.GetAppIdleTimeoutMinutes(app.AppId);
-                var options = new[] { ("global", "跟随全局（" + _controller.IdleTimeoutMinutes + " 分钟）"), ("1", "1 分钟"), ("3", "3 分钟"), ("5", "5 分钟"), ("10", "10 分钟"), ("15", "15 分钟"), ("30", "30 分钟"), ("0", "在前台时始终计时") };
-                string selectedTag = selectedMinutes?.ToString(CultureInfo.InvariantCulture) ?? "global";
-                foreach (var option in options)
-                {
-                    var item = new ComboBoxItem { Content = option.Item2, Tag = option.Item1 };
-                    idleSelector.Items.Add(item);
-                    if (option.Item1 == selectedTag) idleSelector.SelectedItem = item;
-                }
-                System.Windows.Automation.AutomationProperties.SetName(idleSelector, "此应用的空闲规则");
-                idleSelector.SelectionChanged += (_, _) => Safe(() =>
-                {
-                    string tag = (idleSelector.SelectedItem as ComboBoxItem)?.Tag as string ?? "global";
-                    _controller.SetAppIdleTimeoutMinutes(app.AppId, tag == "global" ? null : int.Parse(tag, CultureInfo.InvariantCulture));
-                });
-                Grid.SetColumn(idleSelector, 1);
-                ruleGrid.Children.Add(idleSelector);
-                ruleCard.Child = ruleGrid;
-                panel.Children.Add(ruleCard);
-
-                // Day hourly chart card
-                var dayCard = new Border { Style = (Style)dialog.FindResource("Card"), Padding = new Thickness(16, 14, 16, 14), Margin = new Thickness(0, 0, 0, 12) };
-                var dayStack = new StackPanel();
-                dayStack.Children.Add(new TextBlock { Text = selectedDate.ToString("M 月 d 日") + " · " + MetricName + "时长 · 按小时查看", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
-                if (day.HasHourlyDetails)
-                {
-                    var hours = _showVisible ? day.AppVisibleHourly : _showRawForeground ? day.AppForegroundHourly : day.AppHourly;
-                    double[] hourly = hours.TryGetValue(app.AppId, out var appHours) ? appHours : new double[24];
-                    var dayChart = new UsageChart { Height = 138, ForegroundOnly = true, MetricLabel = MetricName, MetricIsLowerBound = _showRawForeground && day.HasLegacyActivity };
-                    dayChart.SetData(Array.Empty<double>(), hourly, Enumerable.Range(0, 24).Select(h => h.ToString("00")).ToArray(), _showVisible ? day.VisibilityObservedSeconds > 0 : day.HasData, "该日期未记录此指标，不能视为零使用");
-                    SetHourlyCoverage(dayChart, day, selectedDate);
-                    AddChartWithDetails(dayStack, dayChart, app.Name + " · " + selectedDate.ToString("M 月 d 日") + "分时明细");
-                }
-                else
-                {
-                    var expired = new TextBlock { Text = "该日期的小时明细已过保留期，仍可查看每日汇总。", FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 12) };
-                    expired.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                    dayStack.Children.Add(expired);
-                }
-                dayCard.Child = dayStack;
-                panel.Children.Add(dayCard);
-
-                // 7-day trend chart card
-                var weekCard = new Border { Style = (Style)dialog.FindResource("Card"), Padding = new Thickness(16, 14, 16, 14) };
-                var weekStack = new StackPanel();
-                weekStack.Children.Add(new TextBlock { Text = "最近七天 · " + MetricName + "时长", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
-                var chart = new UsageChart { Height = 126, ForegroundOnly = true, MetricLabel = MetricName, MetricIsLowerBound = _showRawForeground && days.Any(d => d.HasLegacyActivity) };
-                double[] values = days.Select(d => d.Apps.Where(a => string.Equals(a.AppId, app.AppId, StringComparison.OrdinalIgnoreCase)).Sum(AppSeconds)).ToArray();
-                chart.SetData(Array.Empty<double>(), values, days.Select(d => DateTime.TryParse(d.Date, out var dt) ? dt.ToString("M/d") : d.Date).ToArray(), days.Any(d => _showVisible ? d.VisibilityObservedSeconds > 0 : d.HasData));
-                SetWeekCoverage(chart, days);
-                AddChartWithDetails(weekStack, chart, app.Name + " · 近 7 天明细");
-                var footnote = new TextBlock { Text = "前台时长包含空闲；活跃时长按记录时的空闲规则估算。灰纹为未记录/部分记录，浅底为未来时间。", FontSize = 11, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
-                footnote.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
-                weekStack.Children.Add(footnote);
-                weekCard.Child = weekStack;
-                panel.Children.Add(weekCard);
-
-                var scroller = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-                scroller.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), new Style(typeof(System.Windows.Controls.Primitives.ScrollBar), (Style)dialog.FindResource("GlassScrollBar")));
-                Grid.SetRow(scroller, 1);
-                root.Children.Add(scroller);
-                dialog.Content = root;
-                dialog.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; dialog.Close(); } };
+                var selected = multiDay ? Combine(rangeDays == 7 ? weekDays : _controller.GetRange(selectedDate.AddDays(-(rangeDays - 1)), selectedDate), rangeDays) : day;
+                var dialog = new AppDetailsWindow(
+                    this, _controller, app, selectedDate, multiDay,
+                    _showRawForeground, _showVisible, day, weekDays, selected,
+                    SetHourlyCoverage, SetWeekCoverage);
                 dialog.ShowDialog();
+                Render();
             });
-        }
-
-        private void AddChartWithDetails(Panel panel, UsageChart chart, string title)
-        {
-            panel.Children.Add(chart);
-            var details = new Button
-            {
-                Content = "数据明细",
-                Style = (Style)FindResource("RoundButton"),
-                Padding = new Thickness(10, 4, 10, 4),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 5, 0, 0)
-            };
-            System.Windows.Automation.AutomationProperties.SetName(details, "查看" + title);
-            details.Click += (_, _) => Safe(() => chart.ShowDetails(title));
-            panel.Children.Add(details);
         }
 
         public static string FormatDuration(double seconds)
@@ -895,10 +945,11 @@ namespace ScreenTime
             return remMinutes == 0 ? hours + "小时" : hours + "小时" + remMinutes.ToString("00", CultureInfo.InvariantCulture) + "分";
         }
 
-        private string RangeText() => _isWeek ? _selectedDate.AddDays(-6).ToString("yyyy/M/d") + " — " + _selectedDate.ToString("M/d") : _selectedDate.ToString("yyyy/M/d");
+        private DateTime RangeStartDate => _rangeDays > 1 ? _selectedDate.AddDays(-(_rangeDays - 1)) : _selectedDate;
+        private string RangeText() => _rangeDays > 1 ? RangeStartDate.ToString("yyyy/M/d") + " — " + _selectedDate.ToString("M/d") : _selectedDate.ToString("yyyy/M/d");
         private static Brush Brush(string color) => ThemeManager.LegacyBrush(color);
         private void ChartDetails_Click(object sender, RoutedEventArgs e) =>
-            Safe(() => MainChart.ShowDetails((_isWeek ? "近 7 天" : _selectedDate.ToString("M 月 d 日")) + " · 亮屏与" + MetricName + "明细"));
+            Safe(() => MainChart.ShowDetails((_rangeDays == 30 ? "近 30 天" : _rangeDays == 7 ? "近 7 天" : _selectedDate.ToString("M 月 d 日")) + " · 亮屏与" + MetricName + "明细"));
 
         private bool AcceptSelection => _ready && !_rendering;
 
@@ -910,14 +961,15 @@ namespace ScreenTime
         }
 
         private void AllApps_Click(object sender, RoutedEventArgs e) { _page = "apps"; Render(); }
-        private void PrevDate_Click(object sender, RoutedEventArgs e) => SelectDate(_selectedDate.AddDays(-1), false);
+        private void PrevDate_Click(object sender, RoutedEventArgs e) => SelectDate(_selectedDate.AddDays(-1), 1);
         private void NextDate_Click(object sender, RoutedEventArgs e)
         {
-            if (_selectedDate < _controller.Today) SelectDate(_selectedDate.AddDays(1), false);
+            if (_selectedDate < _controller.Today) SelectDate(_selectedDate.AddDays(1), 1);
         }
-        private void Today_Checked(object sender, RoutedEventArgs e) { if (AcceptSelection) SelectDate(_controller.Today, false); }
-        private void Yesterday_Checked(object sender, RoutedEventArgs e) { if (AcceptSelection) SelectDate(_controller.Today.AddDays(-1), false); }
-        private void Week_Checked(object sender, RoutedEventArgs e) { if (AcceptSelection) SelectDate(_controller.Today, true); }
+        private void Today_Checked(object sender, RoutedEventArgs e) { if (AcceptSelection) SelectDate(_controller.Today, 1); }
+        private void Yesterday_Checked(object sender, RoutedEventArgs e) { if (AcceptSelection) SelectDate(_controller.Today.AddDays(-1), 1); }
+        private void Week_Checked(object sender, RoutedEventArgs e) { if (AcceptSelection) SelectDate(_controller.Today, 7); }
+        private void Month_Checked(object sender, RoutedEventArgs e) { if (AcceptSelection) SelectDate(_controller.Today, 30); }
         private void ActiveMetric_Checked(object sender, RoutedEventArgs e) => SelectMetric(showVisible: false, showFront: false);
         private void ForegroundMetric_Checked(object sender, RoutedEventArgs e) => SelectMetric(showVisible: false, showFront: true);
         private void VisibleMetric_Checked(object sender, RoutedEventArgs e) => SelectMetric(showVisible: true, showFront: false);
@@ -930,10 +982,17 @@ namespace ScreenTime
             _appPage = 0;
             Render();
         }
+        private void CategoryFilter_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (!AcceptSelection) return;
+            _selectedCategory = CategoryFilterBox.SelectedValue as string ?? "all";
+            _appPage = 0;
+            if (_summary != null) RenderAllApps(_summary.Apps);
+        }
         private void Background_Click(object sender, RoutedEventArgs e) => Safe(() => BackgroundRequested?.Invoke());
         private void VisibilityDetection_Changed(object sender, RoutedEventArgs e) { if (_ready && !_rendering) Safe(() => _controller.VisibilityDetectionEnabled = VisibilityDetectionCheck.IsChecked == true); }
-        private void SelectDate(DateTime date, bool week) { _selectedDate = date.Date; _isWeek = week; _followToday = week || _selectedDate == _controller.Today; _ready = false; DateSelector.SelectedDate = _selectedDate; _ready = true; Render(); }
-        private void Date_Changed(object? sender, SelectionChangedEventArgs e) { if (_ready && !_rendering && DateSelector.SelectedDate.HasValue) { _selectedDate = DateSelector.SelectedDate.Value.Date; _isWeek = false; _followToday = _selectedDate == _controller.Today; Render(); } }
+        private void SelectDate(DateTime date, int rangeDays) { _selectedDate = date.Date; _rangeDays = rangeDays; _followToday = rangeDays > 1 || _selectedDate == _controller.Today; _ready = false; DateSelector.SelectedDate = _selectedDate; _ready = true; Render(); }
+        private void Date_Changed(object? sender, SelectionChangedEventArgs e) { if (_ready && !_rendering && DateSelector.SelectedDate.HasValue) { _selectedDate = DateSelector.SelectedDate.Value.Date; _rangeDays = 1; _followToday = _selectedDate == _controller.Today; Render(); } }
         private void Collapse_Click(object sender, RoutedEventArgs e) => Safe(() => WidgetRequested?.Invoke());
         private void Pin_Click(object sender, RoutedEventArgs e) => Safe(() => { _controller.AlwaysOnTop = !_controller.AlwaysOnTop; Render(); });
         private void DockMinimize_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
@@ -964,15 +1023,55 @@ namespace ScreenTime
                 else if (mode is "light" or "dark") _controller.DarkMode = mode == "dark";
             });
         }
+        private void Language_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_ready || _rendering) return;
+            Safe(() =>
+            {
+                if (LanguageSelector.SelectedValue is string lang && AppSettings.IsValidLanguage(lang))
+                    _controller.Language = lang;
+            });
+        }
+        private void BreakReminder_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_ready && !_rendering) Safe(() => _controller.BreakReminderEnabled = BreakReminderCheck.IsChecked == true);
+        }
+        private void BreakReminderMinutes_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_ready && !_rendering && int.TryParse(BreakReminderSelector.SelectedValue as string, out int minutes))
+                Safe(() => _controller.BreakReminderMinutes = minutes);
+        }
+        private void ClearHiddenApps_Click(object sender, RoutedEventArgs e)
+        {
+            Safe(() =>
+            {
+                _controller.ClearHiddenApps();
+                ShowToast(LocalizationManager.Get("Toast_AppUnhidden"));
+                Render();
+            });
+        }
+        private void Retention_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_ready || _rendering) return;
+            if (int.TryParse(DetailRetentionSelector.SelectedValue as string, out int detail) &&
+                int.TryParse(SummaryRetentionSelector.SelectedValue as string, out int summary))
+            {
+                Safe(() =>
+                {
+                    _controller.SetRetentionPolicy(detail, summary);
+                    ShowToast(LocalizationManager.Pick("数据保留策略已更新", "Retention policy saved"));
+                });
+            }
+        }
         private void Topmost_Changed(object sender, RoutedEventArgs e) { if (_ready && !_rendering) Safe(() => _controller.AlwaysOnTop = TopmostCheck.IsChecked == true); }
         private void Exit_Click(object sender, RoutedEventArgs e) => _controller.Exit();
-        private void Refresh_Click(object sender, RoutedEventArgs e) => Safe(() => { InvalidateWeekCache(); _controller.Refresh(); Render(); });
+        private void Refresh_Click(object sender, RoutedEventArgs e) => Safe(() => { InvalidateWeekCache(); _controller.Refresh(); Render(); ShowToast(LocalizationManager.Get("Toast_Refreshed")); });
         private void Start_Click(object sender, RoutedEventArgs e) => StartRecording();
         private void StartRecording() => Safe(() =>
         {
             _controller.StartRecording();
             try { _controller.AutoStart = WelcomeAutoStart.IsChecked == true; }
-            catch (Exception ex) { MessageBox.Show(this, "已经开始记录，但自启动设置未完成：\n" + ex.Message + "\n\n你可以稍后在设置中重试。", "自启动设置", MessageBoxButton.OK, MessageBoxImage.Information); }
+            catch (Exception ex) { ThemedDialog.ShowInfo(this, "自启动设置", "已经开始记录，但自启动设置未完成：\n" + ex.Message + "\n\n你可以稍后在设置中重试。"); }
             Render();
         });
         private void StatusPill_Click(object sender, MouseButtonEventArgs e) => Pause_Click(sender, new RoutedEventArgs());
@@ -983,26 +1082,95 @@ namespace ScreenTime
 
         private void Export_Click(object sender, RoutedEventArgs e)
         {
-            var dialog = new SaveFileDialog { Title = "导出使用记录", InitialDirectory = System.IO.Path.GetDirectoryName(_controller.DataDirectory) ?? _controller.DataDirectory, FileName = "屏幕时间-" + _selectedDate.ToString("yyyy-MM-dd") + (_isWeek ? "-近7天" : "") + ".csv", Filter = "CSV 表格 (*.csv)|*.csv", DefaultExt = ".csv", AddExtension = true };
-            if (dialog.ShowDialog(this) == true) Safe(() => { _controller.ExportCsv(dialog.FileName, _isWeek ? _selectedDate.AddDays(-6) : _selectedDate, _selectedDate); MessageBox.Show(this, "记录已导出。CSV 是汇总表格，不包含窗口标题或网页内容。", "导出完成", MessageBoxButton.OK, MessageBoxImage.Information); });
+            string suffix = _rangeDays == 30 ? "-近30天" : _rangeDays == 7 ? "-近7天" : "";
+            var dialog = new SaveFileDialog { Title = "导出使用记录", InitialDirectory = System.IO.Path.GetDirectoryName(_controller.DataDirectory) ?? _controller.DataDirectory, FileName = "屏幕时间-" + _selectedDate.ToString("yyyy-MM-dd") + suffix + ".csv", Filter = "CSV 表格 (*.csv)|*.csv", DefaultExt = ".csv", AddExtension = true };
+            if (dialog.ShowDialog(this) == true) Safe(() => { _controller.ExportCsv(dialog.FileName, RangeStartDate, _selectedDate); ShowToast(LocalizationManager.Get("Toast_CsvExported")); });
+        }
+
+        private void Backup_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = LocalizationManager.Pick("导出完整本地备份", "Create Local Backup"),
+                InitialDirectory = System.IO.Path.GetDirectoryName(_controller.DataDirectory) ?? _controller.DataDirectory,
+                FileName = "ScreenTime-backup-" + DateTime.Now.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture) + ".zip",
+                Filter = "备份压缩包 (*.zip)|*.zip",
+                DefaultExt = ".zip",
+                AddExtension = true
+            };
+            if (dialog.ShowDialog(this) == true)
+                Safe(() =>
+                {
+                    var result = _controller.CreateBackup(dialog.FileName);
+                    ShowToast(LocalizationManager.Pick($"备份完成（含 {result.DailyFiles} 天记录）", $"Backup created ({result.DailyFiles} daily files)"));
+                });
+        }
+
+        private void Restore_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = LocalizationManager.Pick("选择备份文件进行恢复", "Select Backup Zip to Restore"),
+                InitialDirectory = System.IO.Path.GetDirectoryName(_controller.DataDirectory) ?? _controller.DataDirectory,
+                Filter = "备份压缩包 (*.zip)|*.zip"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            if (!ThemedDialog.Confirm(this,
+                LocalizationManager.Pick("确认从备份恢复数据", "Restore From Backup"),
+                LocalizationManager.Pick("恢复将用备份包中的记录覆盖对应日期，当前数据会先自动快照保存到 pre-restore 文件夹中，确保零丢失。是否继续？",
+                    "Restoring will replace matching dates from the archive. Current data is snapshotted to a pre-restore folder first. Continue?"),
+                confirmText: LocalizationManager.Pick("开始恢复", "Restore")))
+                return;
+            Safe(() =>
+            {
+                var result = _controller.RestoreBackup(dialog.FileName);
+                InvalidateWeekCache();
+                Render();
+                ShowToast(LocalizationManager.Pick($"已恢复 {result.RestoredFiles} 个文件，原数据已留存快照", $"Restored {result.RestoredFiles} files (snapshot saved)"));
+            });
+        }
+
+        private void ExportDiagnostics_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = "导出本地诊断日志包",
+                InitialDirectory = System.IO.Path.GetDirectoryName(_controller.DataDirectory) ?? _controller.DataDirectory,
+                FileName = "ScreenTime-diagnostics-" + DateTime.Now.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture) + ".zip",
+                Filter = "诊断包 (*.zip)|*.zip",
+                DefaultExt = ".zip",
+                AddExtension = true
+            };
+            if (dialog.ShowDialog(this) == true)
+                Safe(() =>
+                {
+                    _controller.ExportDiagnostics(dialog.FileName);
+                    ShowToast(LocalizationManager.Get("Toast_DiagExported"));
+                });
         }
 
         private void DeleteDate_Click(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show(this, "确定删除 " + RangeText() + " 已有的使用记录？\n\n明细和汇总会一起删除，无法撤销。删除不会停止之后的记录。", "删除选定记录", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
-                Safe(() => { InvalidateWeekCache(); _controller.DeleteRange(_isWeek ? _selectedDate.AddDays(-6) : _selectedDate, _selectedDate); Render(); });
+            if (ThemedDialog.Confirm(this,
+                LocalizationManager.Pick("删除选定记录", "Delete Selected Records"),
+                "确定删除 " + RangeText() + " 已有的使用记录？\n\n明细和汇总会一起删除，无法撤销。删除不会停止之后的记录。",
+                confirmText: LocalizationManager.Get("Dialog_DeleteConfirm"), danger: true))
+                Safe(() => { InvalidateWeekCache(); _controller.DeleteRange(RangeStartDate, _selectedDate); Render(); ShowToast(LocalizationManager.Pick("已删除选定范围记录", "Selected records deleted")); });
         }
 
         private void DeleteAll_Click(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show(this, "确定删除所有已有的使用记录？\n\n明细、每日汇总及本程序管理的备份都会清除，无法撤销。已导出的文件不会删除。\n\n之后是否继续记录取决于当前记录开关。", "删除全部记录", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
-                Safe(() => { InvalidateWeekCache(); _controller.DeleteAll(); Render(); });
+            if (ThemedDialog.Confirm(this,
+                LocalizationManager.Pick("删除全部记录", "Delete All Records"),
+                "确定删除所有已有的使用记录？\n\n明细、每日汇总及本程序管理的备份都会清除，无法撤销。已导出的文件不会删除。\n\n之后是否继续记录取决于当前记录开关。",
+                confirmText: LocalizationManager.Get("Dialog_DeleteConfirm"), danger: true))
+                Safe(() => { InvalidateWeekCache(); _controller.DeleteAll(); Render(); ShowToast(LocalizationManager.Pick("已清空全部使用记录", "All usage records cleared")); });
         }
 
         private void Safe(Action action)
         {
             try { action(); }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "操作未完成", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            catch (Exception ex) { ThemedDialog.ShowWarning(this, LocalizationManager.Pick("操作未完成", "Action Failed"), ex.Message); }
         }
     }
 }

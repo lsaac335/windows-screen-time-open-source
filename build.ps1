@@ -1,4 +1,4 @@
-param([string]$Configuration = 'Release')
+﻿param([string]$Configuration = 'Release')
 $ErrorActionPreference = 'Stop'
 $taskRoot = $PSScriptRoot
 $env:DOTNET_CLI_HOME = Join-Path $taskRoot '.dotnet'

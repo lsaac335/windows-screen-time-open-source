@@ -7,6 +7,7 @@ using ScreenTime;
 
 try
 {
+    if (args.Length == 1 && args[0] == "--check-cache-budget") { Console.WriteLine(CacheBudgetChecks.Run()); return; }
     if (args.Length == 2 && args[0] == "--check-upgrade")
     {
         var before = new Dictionary<DateTime, (double Screen, double Active, double Locked)>();
@@ -33,6 +34,10 @@ try
     Console.WriteLine(SettingsSelfTests.Run());
     Console.WriteLine(IdleFilterSelfTests.Run());
     Console.WriteLine(NativeTimingSelfTests.Run());
+    Console.WriteLine(ActivityEvidenceSelfTests.Run());
+    Console.WriteLine(VisibilitySelfTests.Run());
+    Console.WriteLine(PhaseOneChecks.Run());
+    Console.WriteLine(PhaseTwoChecks.Run());
 }
 catch (Exception error)
 {

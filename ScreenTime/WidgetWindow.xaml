@@ -53,8 +53,8 @@
             </Style>
         </ResourceDictionary>
     </Window.Resources>
-    <Grid>
-        <Border Margin="10" CornerRadius="20" Background="{DynamicResource GlassWidget}" IsHitTestVisible="False">
+    <Grid x:Name="WidgetRootGrid">
+        <Border x:Name="WidgetShadow" Margin="10" CornerRadius="20" Background="{DynamicResource GlassWidget}" IsHitTestVisible="False">
             <Border.Effect><DropShadowEffect Color="#080B14" BlurRadius="16" ShadowDepth="4" Opacity="0.28"/></Border.Effect>
         </Border>
         <Border x:Name="WidgetCard" Margin="10" CornerRadius="20"
@@ -65,8 +65,8 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="24"/>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="56"/>
-                    <RowDefinition Height="*"/>
+                    <RowDefinition x:Name="ChartRow" Height="56"/>
+                    <RowDefinition x:Name="AppsRow" Height="*"/>
                     <RowDefinition Height="24"/>
                 </Grid.RowDefinitions>
 
@@ -74,7 +74,7 @@
                 <Grid ToolTip="拖动移动 · 双击打开主面板">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="屏幕时间" FontSize="13.5" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="WidgetBrandTitle" Text="屏幕时间" FontSize="13.5" FontWeight="SemiBold"/>
                         <TextBlock x:Name="LockGlyph" Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="{DynamicResource Secondary}" Margin="6,1,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="位置已锁定"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -89,7 +89,11 @@
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="今日活跃" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
+                            <Button x:Name="WidgetMetricButton" Click="CycleMetric_Click" HorizontalAlignment="Left"
+                                    Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand"
+                                    ToolTip="点击切换指标（活跃 / 前台 / 可见）">
+                                <TextBlock x:Name="WidgetMetricLabel" Text="今日活跃 ▾" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
+                            </Button>
                             <TextBlock x:Name="WidgetForeground" Text="—" FontFamily="Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI" FontSize="29" FontWeight="SemiBold"
                                        Foreground="{DynamicResource AccentText}" Margin="0,1,0,0"/>
                             <TextBlock x:Name="WidgetScreen" Visibility="Collapsed"/>
@@ -106,7 +110,7 @@
                 <local:UsageChart x:Name="WidgetChart" Grid.Row="2" CompactWidgetMode="True" Margin="0,2,0,6"/>
 
                 <!-- Clean Top 2 Apps List -->
-                <Grid Grid.Row="3" VerticalAlignment="Center">
+                <Grid x:Name="WidgetAppsContainer" Grid.Row="3" VerticalAlignment="Center">
                     <StackPanel x:Name="WidgetApps"/>
                     <TextBlock x:Name="WidgetEmpty" Text="切换软件后，常用应用会显示在这里" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap"/>
                 </Grid>
