@@ -24,6 +24,7 @@ internal static class DurationTypography
             {
                 run.FontSize = text.FontSize * .48;
                 run.FontWeight = FontWeights.Normal;
+                run.SetResourceReference(TextElement.ForegroundProperty, "Muted");
             }
             text.Inlines.Add(run);
         }

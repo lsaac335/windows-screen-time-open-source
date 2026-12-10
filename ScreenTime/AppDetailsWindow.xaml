@@ -76,32 +76,35 @@
                                 <ColumnDefinition Width="10"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Border Grid.Column="0" CornerRadius="14" Padding="13,10" BorderThickness="1"
-                                    Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource GlassEdge}">
-                                <StackPanel>
-                                    <TextBlock Text="活跃时长" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
-                                    <TextBlock x:Name="ActiveDurationText" FontSize="20" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource AccentText}" Margin="0,3,0,2"
-                                               Typography.NumeralAlignment="Tabular"/>
-                                    <TextBlock Text="已扣除空闲" FontSize="10.5" Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
+                            <Border Grid.Column="0" CornerRadius="14" BorderThickness="1" ClipToBounds="True"
+                                    Background="{DynamicResource KpiActiveBackground}" BorderBrush="{DynamicResource KpiActiveBorder}">
+                                <Grid>
+                                    <Border Height="2.5" VerticalAlignment="Top" Background="{DynamicResource ProgressBarBrush}" IsHitTestVisible="False"/>
+                                    <StackPanel Margin="13,11,13,10">
+                                        <TextBlock Text="活跃时长" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
+                                        <TextBlock x:Name="ActiveDurationText" FontSize="20" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource HeroNumber}" Margin="0,3,0,2"
+                                                   Typography.NumeralAlignment="Tabular"/>
+                                        <TextBlock Text="已扣除空闲" FontSize="10.5" Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Grid>
                             </Border>
                             <Border Grid.Column="2" CornerRadius="14" Padding="13,10" BorderThickness="1"
-                                    Background="{DynamicResource GlassControl}" BorderBrush="{DynamicResource GlassCardEdge}">
+                                    Background="{DynamicResource KpiSubBackground}" BorderBrush="{DynamicResource KpiSubBorder}">
                                 <StackPanel>
                                     <TextBlock Text="前台时长" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
                                     <TextBlock x:Name="ForegroundDurationText" FontSize="20" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource Ink}" Margin="0,3,0,2"
+                                               Foreground="{DynamicResource HeroNumber}" Margin="0,3,0,2"
                                                Typography.NumeralAlignment="Tabular"/>
                                     <TextBlock Text="包含空闲时段" FontSize="10.5" Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                             </Border>
                             <Border Grid.Column="4" CornerRadius="14" Padding="13,10" BorderThickness="1"
-                                    Background="{DynamicResource GlassControl}" BorderBrush="{DynamicResource GlassCardEdge}">
+                                    Background="{DynamicResource KpiSubBackground}" BorderBrush="{DynamicResource KpiSubBorder}">
                                 <StackPanel>
                                     <TextBlock Text="可见时长" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
                                     <TextBlock x:Name="VisibleDurationText" FontSize="20" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource Ink}" Margin="0,3,0,2"
+                                               Foreground="{DynamicResource HeroNumber}" Margin="0,3,0,2"
                                                Typography.NumeralAlignment="Tabular"/>
                                     <TextBlock x:Name="VisibleCaptionText" FontSize="10.5" Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>

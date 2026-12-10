@@ -2,52 +2,77 @@
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="DatePickerTheme.xaml"/>
     </ResourceDictionary.MergedDictionaries>
-    <SolidColorBrush x:Key="Ink" Color="#F3F5F9"/>
-    <SolidColorBrush x:Key="Muted" Color="#949EB2"/>
+    <SolidColorBrush x:Key="Ink" Color="#F5F7FA"/>
+    <SolidColorBrush x:Key="HeroNumber" Color="#FAFAFC"/>
+    <SolidColorBrush x:Key="Muted" Color="#949BA8"/>
     <SolidColorBrush x:Key="Accent" Color="#7C8AFF"/>
-    <SolidColorBrush x:Key="Line" Color="#252B3B"/>
-    <SolidColorBrush x:Key="WindowBackground" Color="#0B0D14"/>
-    <SolidColorBrush x:Key="CardBackground" Color="#12151F"/>
-    <SolidColorBrush x:Key="CardAltBackground" Color="#181C29"/>
-    <SolidColorBrush x:Key="Secondary" Color="#6B758A"/>
+    <SolidColorBrush x:Key="Line" Color="#18FFFFFF"/>
+    <SolidColorBrush x:Key="WindowBackground" Color="#0A0B0F"/>
+    <SolidColorBrush x:Key="CardBackground" Color="#15171E"/>
+    <SolidColorBrush x:Key="CardAltBackground" Color="#1C1F28"/>
+    <SolidColorBrush x:Key="Secondary" Color="#676E7D"/>
     <SolidColorBrush x:Key="AccentFill" Color="#5B6AF0"/>
-    <SolidColorBrush x:Key="AccentSoft" Color="#1D223D"/>
-    <SolidColorBrush x:Key="SidebarBackground" Color="#10131C"/>
-    <SolidColorBrush x:Key="SidebarCardBackground" Color="#181D2B"/>
-    <SolidColorBrush x:Key="SidebarActive" Color="#1E2438"/>
-    <SolidColorBrush x:Key="SidebarMuted" Color="#9AA4B8"/>
+    <SolidColorBrush x:Key="AccentSoft" Color="#287C8AFF"/>
+    <SolidColorBrush x:Key="SidebarBackground" Color="#101217"/>
+    <SolidColorBrush x:Key="SidebarBorder" Color="#16FFFFFF"/>
+    <SolidColorBrush x:Key="SidebarCardBackground" Color="#1A1D25"/>
+    <SolidColorBrush x:Key="SidebarActive" Color="#247C8AFF"/>
+    <SolidColorBrush x:Key="SidebarMuted" Color="#949BA8"/>
     <SolidColorBrush x:Key="StatusGood" Color="#34D399"/>
-    <SolidColorBrush x:Key="StatusGoodBackground" Color="#112A24"/>
+    <SolidColorBrush x:Key="StatusGoodBackground" Color="#2010B981"/>
     <SolidColorBrush x:Key="StatusWarning" Color="#FBBF24"/>
-    <SolidColorBrush x:Key="StatusWarningBackground" Color="#2E2412"/>
-    <SolidColorBrush x:Key="StatusIdleBackground" Color="#1C2130"/>
+    <SolidColorBrush x:Key="StatusWarningBackground" Color="#2B2212"/>
+    <SolidColorBrush x:Key="StatusIdleBackground" Color="#1C1F28"/>
     <SolidColorBrush x:Key="OnAccent" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="AccentText" Color="#C9D1FF"/>
-    <SolidColorBrush x:Key="InputBackground" Color="#0F121B"/>
+    <SolidColorBrush x:Key="AccentText" Color="#D6E0FF"/>
+    <SolidColorBrush x:Key="InputBackground" Color="#0F1117"/>
     <SolidColorBrush x:Key="Danger" Color="#F87171"/>
     <SolidColorBrush x:Key="CaptionHover" Color="#14FFFFFF"/>
     <SolidColorBrush x:Key="CaptionPressed" Color="#22FFFFFF"/>
-    <SolidColorBrush x:Key="GlassBackdrop" Color="#0B0D14"/>
-    <SolidColorBrush x:Key="GlassCard" Color="#12151F"/>
-    <SolidColorBrush x:Key="GlassCardEdge" Color="#24FFFFFF"/>
-    <SolidColorBrush x:Key="GlassEdge" Color="#34FFFFFF"/>
-    <SolidColorBrush x:Key="GlassInset" Color="#1EFFFFFF"/>
-    <SolidColorBrush x:Key="GlassDepth" Color="#7004060C"/>
-    <SolidColorBrush x:Key="GlassControl" Color="#181C2A"/>
-    <SolidColorBrush x:Key="GlassSelection" Color="#FF212842"/>
-    <SolidColorBrush x:Key="GlassHero" Color="#161B2A"/>
-    <SolidColorBrush x:Key="GlassWidget" Color="#11141E"/>
-    <SolidColorBrush x:Key="HoverOverlay" Color="#12FFFFFF"/>
-    <SolidColorBrush x:Key="PressedOverlay" Color="#22000000"/>
-    <SolidColorBrush x:Key="RowHover" Color="#12FFFFFF"/>
-    <SolidColorBrush x:Key="ProgressTrack" Color="#18FFFFFF"/>
-    <SolidColorBrush x:Key="ChartScreenStroke" Color="#4B587D"/>
-    <SolidColorBrush x:Key="ChartScreenFill" Color="#367C8AFF"/>
+    <SolidColorBrush x:Key="GlassBackdrop" Color="#0B0C10"/>
+    <SolidColorBrush x:Key="GlassCard" Color="#16181F"/>
+    <SolidColorBrush x:Key="GlassCardEdge" Color="#28FFFFFF"/>
+    <SolidColorBrush x:Key="GlassEdge" Color="#38FFFFFF"/>
+    <SolidColorBrush x:Key="GlassInset" Color="#18FFFFFF"/>
+    <SolidColorBrush x:Key="GlassDepth" Color="#6004060C"/>
+    <SolidColorBrush x:Key="GlassControl" Color="#191C24"/>
+    <SolidColorBrush x:Key="GlassSelection" Color="#287C8AFF"/>
+    <SolidColorBrush x:Key="GlassHero" Color="#1B1E28"/>
+    <SolidColorBrush x:Key="HeroBorder" Color="#4896A8FF"/>
+    <SolidColorBrush x:Key="HeroAmbient" Color="Transparent"/>
+    <SolidColorBrush x:Key="CardTopHighlight" Color="#40DCE6FF"/>
+    <SolidColorBrush x:Key="LiveCardBackground" Color="#1A1D25"/>
+    <SolidColorBrush x:Key="LiveCardBorder" Color="#28FFFFFF"/>
+    <SolidColorBrush x:Key="DateCapsuleBackground" Color="#13151B"/>
+    <SolidColorBrush x:Key="DateCapsuleBorder" Color="#20FFFFFF"/>
+    <SolidColorBrush x:Key="MetricToolbarBackground" Color="#0E1015"/>
+    <SolidColorBrush x:Key="MetricToolbarBorder" Color="#1DFFFFFF"/>
+    <SolidColorBrush x:Key="MetricIconBg" Color="#14FFFFFF"/>
+    <SolidColorBrush x:Key="ScreenProgressFill" Color="#4B5568"/>
+    <SolidColorBrush x:Key="StatusGoodBorder" Color="#5034D399"/>
+    <SolidColorBrush x:Key="ChartGuideStroke" Color="#16FFFFFF"/>
+    <SolidColorBrush x:Key="GlassWidget" Color="#14161C"/>
+    <SolidColorBrush x:Key="WidgetOuterBorder" Color="#3CFFFFFF"/>
+    <SolidColorBrush x:Key="WidgetHeroInset" Color="#EE20232C"/>
+    <SolidColorBrush x:Key="WidgetHeroBorder" Color="#48FFFFFF"/>
+    <SolidColorBrush x:Key="WidgetHeroHighlight" Color="#4CD8E4FF"/>
+    <SolidColorBrush x:Key="WidgetHeroAmbient" Color="Transparent"/>
+    <SolidColorBrush x:Key="WidgetSubText" Color="#D0D5E0"/>
+    <SolidColorBrush x:Key="KpiActiveBackground" Color="#247C8AFF"/>
+    <SolidColorBrush x:Key="KpiActiveBorder" Color="#5898A8FF"/>
+    <SolidColorBrush x:Key="KpiSubBackground" Color="#1C1E25"/>
+    <SolidColorBrush x:Key="KpiSubBorder" Color="#2EFFFFFF"/>
+    <SolidColorBrush x:Key="HoverOverlay" Color="#10FFFFFF"/>
+    <SolidColorBrush x:Key="PressedOverlay" Color="#1E000000"/>
+    <SolidColorBrush x:Key="RowHover" Color="#10FFFFFF"/>
+    <SolidColorBrush x:Key="ProgressTrack" Color="#15FFFFFF"/>
+    <SolidColorBrush x:Key="ChartScreenStroke" Color="#26FFFFFF"/>
+    <SolidColorBrush x:Key="ChartScreenFill" Color="#FF252832"/>
     <SolidColorBrush x:Key="ChartForeground" Color="#7C8AFF"/>
     <SolidColorBrush x:Key="ChartForegroundBrush" Color="#7C8AFF"/>
     <SolidColorBrush x:Key="ProgressBarBrush" Color="#7C8AFF"/>
     <SolidColorBrush x:Key="ChartHoverBand" Color="#147C8AFF"/>
-    <SolidColorBrush x:Key="RingTrack" Color="#283044"/>
+    <SolidColorBrush x:Key="RingTrack" Color="#262A35"/>
     <SolidColorBrush x:Key="RingAccent" Color="#7C8AFF"/>
     <Style TargetType="Window">
         <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI"/>
@@ -189,6 +214,13 @@
     <Style TargetType="Border" x:Key="Card">
         <Setter Property="Background" Value="{DynamicResource GlassCard}"/><Setter Property="BorderBrush" Value="{DynamicResource GlassCardEdge}"/><Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="18"/><Setter Property="Padding" Value="18"/>
+    </Style>
+    <Style TargetType="Border" x:Key="CardHighlightLine">
+        <Setter Property="Height" Value="1"/>
+        <Setter Property="Margin" Value="20,0,20,0"/>
+        <Setter Property="VerticalAlignment" Value="Top"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+        <Setter Property="Background" Value="{DynamicResource CardTopHighlight}"/>
     </Style>
     <Style TargetType="TextBlock" x:Key="LineIcon">
         <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>

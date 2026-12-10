@@ -9,6 +9,7 @@ public interface IAppController
     bool IsPaused { get; }
     bool HasError { get; }
     string StatusText { get; }
+    string CurrentAppId { get; }
     string CurrentAppName { get; }
     string DisplayStateText { get; }
     string? StartupNotice { get; }
@@ -28,6 +29,7 @@ public interface IAppController
     void SetAppIdleTimeoutMinutes(string appId, int? minutes);
     bool DarkMode { get; set; }
     bool FollowSystemTheme { get; set; }
+    bool PointerGlowEnabled { get; set; }
     bool AlwaysOnTop { get; set; }
     bool WidgetEnabled { get; set; }
     bool WidgetPinned { get; set; }

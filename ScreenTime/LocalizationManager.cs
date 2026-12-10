@@ -64,6 +64,8 @@ public static class LocalizationManager
         ["Settings_Wellness"] = ("健康提醒与过滤", "Wellness & Filtering"),
         ["Settings_Data"] = ("本地数据与备份", "Local Data & Backup"),
         ["Settings_Language"] = ("界面语言", "Language"),
+        ["Settings_PointerGlow"] = ("液态玻璃追光（惯性滑行与折射流光）", "Liquid Glass Pointer Glow (Inertia & Refractive Rim)"),
+        ["Settings_PointerGlowHint"] = ("鼠标划过卡片时呈现双层液态折射与棱镜边缘高光，停稳自动休眠零占用。", "Fluid inertia spotlight with dual-layer refraction and prismatic bevel glow; 0% CPU when settled."),
         ["Search_Placeholder"] = ("搜索应用...", "Search apps..."),
         ["Category_All"] = ("全部分类", "All Categories"),
         ["Toast_Refreshed"] = ("已刷新最新统计数据", "Usage data refreshed"),

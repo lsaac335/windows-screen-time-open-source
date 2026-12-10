@@ -28,11 +28,14 @@ namespace ScreenTime
 
         private bool? _cachedDark;
         private Pen? _screenPen;
+        private Pen? _guidePen;
+        private Pen? _focusPen;
 
         public bool ForegroundOnly { get; set; }
         public bool CompactWidgetMode { get; set; }
         public string MetricLabel { get; set; } = "活跃";
         public bool MetricIsLowerBound { get; set; }
+        public event Action<int>? BucketClicked;
 
         public UsageChart()
         {
@@ -41,6 +44,11 @@ namespace ScreenTime
             {
                 ToolTip = null;
                 if (_hoverIndex != -1) { _hoverIndex = -1; InvalidateVisual(); }
+            };
+            MouseLeftButtonUp += (_, _) =>
+            {
+                if (!CompactWidgetMode && _hoverIndex >= 0 && (_hasData || HasCoverage))
+                    BucketClicked?.Invoke(_hoverIndex);
             };
         }
 
@@ -82,10 +90,29 @@ namespace ScreenTime
         private void EnsureResources()
         {
             bool dark = ThemeManager.IsDark;
-            if (_cachedDark == dark && _screenPen != null) return;
+            if (_cachedDark == dark && _screenPen != null && _guidePen != null && _focusPen != null) return;
             _cachedDark = dark;
             _screenPen = new Pen(ThemeManager.GetBrush("ChartScreenStroke"), 1);
             _screenPen.Freeze();
+            _guidePen = new Pen(ThemeManager.GetBrush("ChartGuideStroke"), 1)
+            {
+                DashStyle = new DashStyle(new[] { 3.0, 4.0 }, 0)
+            };
+            _guidePen.Freeze();
+            _focusPen = new Pen(ThemeManager.GetBrush("Accent"), 1.1);
+            _focusPen.Freeze();
+        }
+
+        private static string ShortScaleLabel(double seconds)
+        {
+            if (seconds >= 3600)
+            {
+                double h = seconds / 3600d;
+                return Math.Abs(h - Math.Round(h)) < 0.05
+                    ? ((int)Math.Round(h)).ToString(CultureInfo.InvariantCulture) + "h"
+                    : h.ToString("0.0", CultureInfo.InvariantCulture) + "h";
+            }
+            return ((int)Math.Round(seconds / 60d)).ToString(CultureInfo.InvariantCulture) + "m";
         }
 
         private FormattedText Text(string text, double size, Brush brush, bool numeric = false) => new FormattedText(text, CultureInfo.CurrentUICulture,
@@ -116,9 +143,9 @@ namespace ScreenTime
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
 
             double bottom = CompactWidgetMode ? 2 : 22;
-            double top = CompactWidgetMode ? 4 : 10;
-            double leftPad = 2, rightPad = 2;
-            double cw = w - leftPad - rightPad;
+            double top = CompactWidgetMode ? 4 : 14;
+            double leftPad = 2, rightPad = CompactWidgetMode ? 2 : 34;
+            double cw = Math.Max(40, w - leftPad - rightPad);
             double ch = Math.Max(12, h - bottom - top);
 
             int vCount = VisualCount;
@@ -140,48 +167,63 @@ namespace ScreenTime
             var hoverBrush = ThemeManager.GetBrush("ChartHoverBand");
             var axisBrush = ThemeManager.GetBrush("ChartAxis");
 
+            // Subtle horizontal reference guidelines with right-side scale labels
+            if (!CompactWidgetMode && _hasData && _guidePen != null)
+            {
+                foreach (double ratio in new[] { 1.0, 0.5 })
+                {
+                    double y = Math.Round(top + ch * (1.0 - ratio)) + 0.5;
+                    dc.DrawLine(_guidePen, new Point(leftPad, y), new Point(leftPad + cw, y));
+                    var label = Text(ShortScaleLabel(scale * ratio), 10, axisBrush, numeric: true);
+                    dc.DrawText(label, new Point(w - label.Width - 2, y - label.Height / 2));
+                }
+            }
+
+            bool hasFocus = !CompactWidgetMode && _hoverIndex >= 0 && _hoverIndex < vCount && _hasData;
             for (int b = 0; b < vCount; b++)
             {
                 double slotLeft = leftPad + b * slot;
                 double center = slotLeft + slot / 2.0;
+                bool isHovered = b == _hoverIndex;
 
-                if (b == _hoverIndex)
-                    dc.DrawRoundedRectangle(hoverBrush, null, new Rect(slotLeft + 1, top, Math.Max(2, slot - 2), ch), 8, 8);
+                if (isHovered)
+                    dc.DrawRoundedRectangle(hoverBrush, null, new Rect(slotLeft + 1, top - 2, Math.Max(2, slot - 2), ch + 4), 8, 8);
 
                 var item = buckets[b];
                 double maxBarW = CompactWidgetMode ? 28 : (vCount <= 7 ? 34 : vCount <= 14 ? 22 : 12);
                 double minBarW = vCount > 14 ? 4 : 6;
                 double outerW = Math.Min(maxBarW, Math.Max(minBarW, slot * (CompactWidgetMode ? 0.78 : vCount > 14 ? 0.68 : 0.62)));
 
+                bool dimOthers = hasFocus && !isHovered;
+                if (dimOthers) dc.PushOpacity(0.38);
+
                 if (_hasData && !item.AllFuture && (item.Screen > 0.5 || item.Metric > 0.5))
                 {
+                    Pen? activeOutline = isHovered && !CompactWidgetMode ? _focusPen : _screenPen;
                     if (ForegroundOnly)
                     {
-                        DrawFullPill(dc, center - outerW / 2, top + ch, outerW, ch * item.Metric / scale, metricBrush, null);
+                        DrawFullPill(dc, center - outerW / 2, top + ch, outerW, ch * item.Metric / scale, metricBrush, isHovered ? _focusPen : null);
                     }
                     else if (parallelOverflow)
                     {
                         double w2 = Math.Min(16, Math.Max(4, slot * 0.36));
                         double gap = Math.Max(2, slot * 0.08) / 2;
-                        DrawFullPill(dc, center - gap - w2, top + ch, w2, ch * item.Screen / scale, screenFill, _screenPen);
+                        DrawFullPill(dc, center - gap - w2, top + ch, w2, ch * item.Screen / scale, screenFill, activeOutline);
                         DrawFullPill(dc, center + gap, top + ch, w2, ch * item.Metric / scale, metricBrush, null);
                     }
                     else
                     {
-                        // Signature mockup overlaid full-pill capsules:
-                        // Soft translucent indigo screen pill with glowing Indigo->Cyan pill inside!
                         double screenH = ch * item.Screen / scale;
                         double metricH = ch * item.Metric / scale;
                         if (CompactWidgetMode)
                         {
-                            // Full-width nested pill just like the widget preview
-                            DrawFullPill(dc, center - outerW / 2, top + ch, outerW, Math.Max(outerW * 0.45, screenH), screenFill, null);
+                            DrawFullPill(dc, center - outerW / 2, top + ch, outerW, Math.Max(outerW * 0.45, screenH), screenFill, _screenPen);
                             if (item.Metric > 0.5)
                                 DrawFullPill(dc, center - outerW / 2, top + ch, outerW, Math.Max(outerW * 0.42, metricH), metricBrush, null);
                         }
                         else
                         {
-                            DrawFullPill(dc, center - outerW / 2, top + ch, outerW, screenH, screenFill, _screenPen);
+                            DrawFullPill(dc, center - outerW / 2, top + ch, outerW, screenH, screenFill, activeOutline);
                             double innerW = Math.Max(4, outerW * 0.76);
                             if (item.Metric > 0.5)
                                 DrawFullPill(dc, center - innerW / 2, top + ch, innerW, metricH, metricBrush, null);
@@ -190,16 +232,17 @@ namespace ScreenTime
                 }
                 else
                 {
-                    // Subtle minimal baseline pill stub so empty periods keep clean rhythm without hatch noise
                     double stubH = CompactWidgetMode ? Math.Min(8, outerW * 0.36) : 5;
                     DrawFullPill(dc, center - outerW / 2, top + ch, outerW, stubH, emptyPill, null);
                 }
 
+                if (dimOthers) dc.Pop();
+
                 if (!CompactWidgetMode && ShouldDrawBucketLabel(b, vCount))
                 {
                     string lbl = BucketLabel(b, item.StartHour);
-                    FormattedText ft = Text(lbl, 11, b == _hoverIndex ? ThemeManager.GetBrush("Ink") : axisBrush, numeric: true);
-                    double x = Math.Clamp(center - ft.Width / 2, leftPad, Math.Max(leftPad, w - ft.Width - rightPad));
+                    FormattedText ft = Text(lbl, 11, isHovered ? ThemeManager.GetBrush("Ink") : axisBrush, numeric: true);
+                    double x = Math.Clamp(center - ft.Width / 2, leftPad, Math.Max(leftPad, leftPad + cw - ft.Width));
                     dc.DrawText(ft, new Point(x, h - 17));
                 }
             }
@@ -328,13 +371,16 @@ namespace ScreenTime
 
         private void OnMove(object sender, MouseEventArgs e)
         {
-            if ((!_hasData && !HasCoverage) || PeriodCount == 0 || ActualWidth <= 8) return;
-            double position = (e.GetPosition(this).X - 2) / (ActualWidth - 4);
+            if ((!_hasData && !HasCoverage) || PeriodCount == 0 || ActualWidth <= 40) return;
+            double rightPad = CompactWidgetMode ? 2 : 34;
+            double cw = Math.Max(40, ActualWidth - 2 - rightPad);
+            double position = (e.GetPosition(this).X - 2) / cw;
             int vCount = VisualCount;
             int nextIndex = position < 0 || position >= 1 ? -1 : Math.Clamp((int)(position * vCount), 0, vCount - 1);
             if (nextIndex != _hoverIndex)
             {
                 _hoverIndex = nextIndex;
+                Cursor = nextIndex >= 0 && !CompactWidgetMode ? Cursors.Hand : Cursors.Arrow;
                 InvalidateVisual();
             }
             ToolTip = nextIndex < 0 ? null : DescribeBucket(nextIndex);

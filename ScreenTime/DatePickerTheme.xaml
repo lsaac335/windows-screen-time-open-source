@@ -147,4 +147,45 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style x:Key="SeamlessDatePicker" TargetType="DatePicker" BasedOn="{StaticResource {x:Type DatePicker}}">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="DatePicker">
+                    <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="0" CornerRadius="7" Padding="3,1">
+                        <Grid x:Name="PART_Root">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
+                            <DatePickerTextBox x:Name="PART_TextBox" Foreground="{TemplateBinding Foreground}" Padding="3,0"
+                                               Background="Transparent" BorderThickness="0" VerticalContentAlignment="Center"
+                                               FontSize="12" FontWeight="Medium">
+                                <DatePickerTextBox.Template>
+                                    <ControlTemplate TargetType="DatePickerTextBox">
+                                        <Grid>
+                                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" Background="Transparent"/>
+                                            <ContentControl x:Name="PART_Watermark" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"
+                                                            Foreground="{DynamicResource Secondary}" IsHitTestVisible="False" Visibility="Collapsed"/>
+                                        </Grid>
+                                    </ControlTemplate>
+                                </DatePickerTextBox.Template>
+                            </DatePickerTextBox>
+                            <Button x:Name="PART_Button" Grid.Column="1" Style="{StaticResource CalendarCommand}" AutomationProperties.Name="打开日历">
+                                <TextBlock Text="&#xE787;" FontFamily="Segoe MDL2 Assets" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
+                            </Button>
+                            <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" StaysOpen="False"/>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource RowHover}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentSoft}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 </ResourceDictionary>

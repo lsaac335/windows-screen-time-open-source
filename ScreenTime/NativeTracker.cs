@@ -84,6 +84,7 @@ public sealed class NativeTracker : IDisposable
     public bool DisplayKnown => _displayState.HasValue;
     public bool PowerNotificationsRegistered => _powerNotification != IntPtr.Zero;
     public bool SessionNotificationsRegistered => _sessionNotifications;
+    public string CurrentAppId => _snapshot.Kind == "app" && !IsIdle ? _snapshot.Id : "";
     public string CurrentAppName => IsIdle ? "空闲已排除" : _snapshot.Kind == UsageRules.ScreenOnlyKind ? "本软件已排除" : _snapshot.Kind == "app" ? _snapshot.Name : "—";
     public string DisplayStateText => _displayState switch
     {

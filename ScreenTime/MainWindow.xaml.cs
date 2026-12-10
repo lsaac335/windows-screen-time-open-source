@@ -10,6 +10,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Shell;
 using System.Windows.Threading;
@@ -34,7 +35,10 @@ namespace ScreenTime
         private bool? _lastDarkMode;
         private string _lastLanguage = "";
         private string _page = "overview";
+        private string _lastVisiblePage = "";
         private string _selectedCategory = "all";
+        private string _liveIconAppId = "";
+        private ImageSource? _liveIconSource;
         private int _appPage;
         private string _lastAppSearch = "";
         private const int AppsPerPage = 25;
@@ -62,6 +66,7 @@ namespace ScreenTime
             AboutVersionText.Text = $"版本 {AppSettings.CurrentVersion} · 开源许可：MIT";
             FooterVersionText.Text = $"屏幕时间 {AppSettings.CurrentVersion} · 本地优先的 Windows 使用记录";
             AppsBarChart.AppSelected += app => ShowAppDetails(app, _selectedDate, _rangeDays);
+            MainChart.BucketClicked += _ => ChartDetails_Click(this, new RoutedEventArgs());
             ThemeManager.Apply(this, _controller.DarkMode);
             RebuildCategoryFilterOptions();
             ApplyLocalization();
@@ -206,9 +211,9 @@ namespace ScreenTime
             bool en = LocalizationManager.IsEnglish;
             Title = en ? "ScreenTime · Local Screen Usage" : "屏幕时间 · Screen Time";
             BrandTitleText.Text = LocalizationManager.Get("App_Name");
-            OverviewNav.Content = en ? "Overview" : "使用概览";
-            AppsNav.Content = LocalizationManager.Get("Nav_Apps");
-            SettingsNav.Content = LocalizationManager.Get("Nav_Settings");
+            OverviewNavText.Text = en ? "Overview" : "使用概览";
+            AppsNavText.Text = LocalizationManager.Get("Nav_Apps");
+            SettingsNavText.Text = LocalizationManager.Get("Nav_Settings");
             TodayButton.Content = LocalizationManager.Get("Range_Today");
             YesterdayButton.Content = LocalizationManager.Get("Range_Yesterday");
             WeekButton.Content = LocalizationManager.Get("Range_Week");
@@ -217,14 +222,24 @@ namespace ScreenTime
             ForegroundMetricButton.Content = AppsForegroundMetric.Content = LocalizationManager.Get("Metric_Foreground");
             VisibleMetricButton.Content = AppsVisibleMetric.Content = LocalizationManager.Get("Metric_Visible");
             ChartDetailsButton.Content = LocalizationManager.Get("Btn_Details");
-            TopAppsTitleText.Text = LocalizationManager.Get("Card_TopApps");
+            TopAppsTitleText.Text = en ? "Apps & Categories" : "应用与分类";
             AllAppsLinkButton.Content = LocalizationManager.Get("Btn_All");
             AppCompareTitleText.Text = LocalizationManager.Get("Card_AppCompare");
             SearchPlaceholderText.Text = LocalizationManager.Get("Search_Placeholder");
-            SidebarWidgetButton.Content = en ? "Desktop Widget" : "桌面小组件";
-            SidebarExportButton.Content = en ? "Export CSV" : "导出 CSV";
-            SidebarLocalLabel.Text = en ? "Local Only" : "本地记录";
+            SidebarWidgetText.Text = en ? "Desktop Widget" : "桌面小组件";
+            SidebarExportText.Text = en ? "Export CSV" : "导出 CSV";
+            SidebarLocalLabel.Text = en ? "Now Tracking" : "当前前台";
+            SidebarWorkspaceLabel.Text = en ? "Workspace" : "工作台";
+            SidebarActionsLabel.Text = en ? "Quick Actions" : "快捷操作";
+            ScreenTileHeading.Text = en ? "Screen On" : "亮屏时长";
+            ForegroundTileHeading.Text = en ? "Foreground" : "前台时长";
+            JumpAppearanceBtn.Content = en ? "Appearance" : "外观与常驻";
+            JumpTrackingBtn.Content = en ? "Tracking" : "应用计时";
+            JumpWellnessBtn.Content = en ? "Wellness" : "健康提醒";
+            JumpDataBtn.Content = en ? "Data & Backup" : "数据与备份";
             SettingsAppearanceHeading.Text = LocalizationManager.Get("Settings_Appearance");
+            PointerGlowCheck.Content = LocalizationManager.Get("Settings_PointerGlow");
+            PointerGlowHintText.Text = LocalizationManager.Get("Settings_PointerGlowHint");
             SettingsWellnessHeading.Text = LocalizationManager.Get("Settings_Wellness");
             SettingsDataHeading.Text = LocalizationManager.Get("Settings_Data");
             OpenDataButton.Content = LocalizationManager.Get("Btn_OpenData");
@@ -293,6 +308,7 @@ namespace ScreenTime
         {
             if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(Controller_IconsUpdated)); return; }
             if (!IsVisible || WindowState == WindowState.Minimized || _summary == null || _rendering) return;
+            UpdateLiveAppCard(_controller.IsRecordingEnabled, _controller.IsPaused, _controller.HasError);
             if (_page == "overview") RenderTopApps(_summary.Apps);
             else if (_page == "apps") RenderAllApps(_summary.Apps);
         }
@@ -304,6 +320,7 @@ namespace ScreenTime
             try
             {
                 ThemeManager.Apply(this, _controller.DarkMode);
+                PointerGlow.SetGlobalEnabled(_controller.PointerGlowEnabled);
                 if (_lastDarkMode != _controller.DarkMode)
                 {
                     _lastDarkMode = _controller.DarkMode;
@@ -333,9 +350,11 @@ namespace ScreenTime
                 var statusColor = Brush(warning ? "#C56E45" : neutral ? "#8B91A3" : "#318765");
                 StatusLabel.Foreground = statusColor;
                 StatusDot.Fill = statusColor;
+                StatusDotHalo.Fill = statusColor;
                 StatusPill.Background = Brush(warning ? "#FFF0E9" : neutral ? "#EDEFF4" : "#EAF6F0");
+                StatusPill.BorderBrush = warning ? ThemeManager.GetBrush("StatusWarning") : neutral ? ThemeManager.GetBrush("Line") : ThemeManager.GetBrush("StatusGoodBorder");
                 PauseButton.Content = !enabled ? "开始" : paused ? "继续" : "暂停";
-                CurrentAppText.Text = !enabled ? "等待开始" : paused ? "已暂停" : string.IsNullOrWhiteSpace(_controller.CurrentAppName) ? "等待前台应用" : _controller.CurrentAppName;
+                UpdateLiveAppCard(enabled, paused, warning);
                 DisplayStateText.Text = _controller.DisplayStateText;
                 WelcomePanel.Visibility = !enabled && _page != "settings" ? Visibility.Visible : Visibility.Collapsed;
                 string? startupNotice = _controller.StartupNotice;
@@ -355,6 +374,12 @@ namespace ScreenTime
                 OverviewPanel.Visibility = _page == "overview" ? Visibility.Visible : Visibility.Collapsed;
                 AppsPanel.Visibility = _page == "apps" ? Visibility.Visible : Visibility.Collapsed;
                 SettingsPanel.Visibility = _page == "settings" ? Visibility.Visible : Visibility.Collapsed;
+                if (_lastVisiblePage != _page)
+                {
+                    _lastVisiblePage = _page;
+                    UIElement activeView = _page == "apps" ? AppsPanel : _page == "settings" ? SettingsPanel : OverviewPanel;
+                    PlayPageTransition(activeView);
+                }
                 DateToolbar.Visibility = _page == "settings" ? Visibility.Collapsed : Visibility.Visible;
                 if (_page == "settings")
                 {
@@ -370,6 +395,7 @@ namespace ScreenTime
                     IdleRuleDescription.Text = "开启后，连续 " + _controller.IdleTimeoutMinutes + " 分钟无键鼠操作的后续区间会排除；前 " + _controller.IdleTimeoutMinutes + " 分钟仍计入活跃。前台时长与亮屏时长不受影响。\n\n下方可用媒体播放和手柄输入补充活动依据。阅读仍可能被判为空闲，可在应用详情单独调整规则。修改只影响之后的记录。";
                     ThemeSelector.SelectedValue = _controller.FollowSystemTheme ? "system" : _controller.DarkMode ? "dark" : "light";
                     LanguageSelector.SelectedValue = _controller.Language;
+                    PointerGlowCheck.IsChecked = _controller.PointerGlowEnabled;
                     TopmostCheck.IsChecked = _controller.AlwaysOnTop;
                     WidgetModeCheck.IsChecked = _controller.WidgetEnabled;
                     BreakReminderCheck.IsChecked = _controller.BreakReminderEnabled;
@@ -414,8 +440,23 @@ namespace ScreenTime
                 OverviewRing.SetUsage(summary.ForegroundSeconds, summary.ScreenSeconds, summary.HasData);
                 UpdateTrendPill(summary);
                 DurationTypography.Set(RawForegroundValue, summary.HasData ? FormatForegroundDuration(summary.RawForegroundSeconds, summary.HasLegacyActivity) : "—");
-                LockedValue.Text = summary.HasData && summary.LockedSeconds >= 1 ? "含锁屏 " + FormatDuration(summary.LockedSeconds) : "";
-                RawForegroundCaption.Text = summary.HasLegacyActivity ? "≥ 旧记录下限" : "含空闲";
+                double unlockedRatio = summary.HasData && summary.ScreenSeconds > 0
+                    ? Math.Clamp((summary.ScreenSeconds - summary.LockedSeconds) / summary.ScreenSeconds, 0, 1)
+                    : 0;
+                ScreenBarFillCol.Width = new GridLength(unlockedRatio, GridUnitType.Star);
+                ScreenBarRestCol.Width = new GridLength(Math.Max(0.001, 1.0 - unlockedRatio), GridUnitType.Star);
+                LockedValue.Text = !summary.HasData ? (en ? "No data yet" : "暂无亮屏记录")
+                    : summary.LockedSeconds >= 1 ? (en ? "Locked " + FormatDuration(summary.LockedSeconds) : "含锁屏 " + FormatDuration(summary.LockedSeconds))
+                    : (en ? "All unlocked" : "全部为解锁亮屏");
+                double activeOfFg = summary.HasData && summary.RawForegroundSeconds > 0
+                    ? Math.Clamp(summary.ForegroundSeconds / summary.RawForegroundSeconds, 0, 1)
+                    : 0;
+                ForegroundBarFillCol.Width = new GridLength(activeOfFg, GridUnitType.Star);
+                ForegroundBarRestCol.Width = new GridLength(Math.Max(0.001, 1.0 - activeOfFg), GridUnitType.Star);
+                RawForegroundCaption.Text = summary.HasLegacyActivity ? (en ? "≥ legacy lower bound" : "≥ 旧记录下限")
+                    : summary.HasData && summary.RawForegroundSeconds > 0
+                        ? (en ? $"Incl. idle · {activeOfFg:P0} active" : $"含空闲 · 活跃比 {activeOfFg:P0}")
+                        : (en ? "Includes idle" : "含空闲");
                 HeroSecondarySummary.Text = _controller.IdleFilterEnabled ? "已排除空闲 · 不含本软件" : "空闲过滤已关闭 · 不含本软件";
                 TopAppsCaption.Text = "按" + MetricName + "时长排序";
                 ChartMetricLegend.Text = (en ? "Screen / " : "亮屏 / ") + MetricName;
@@ -510,6 +551,7 @@ namespace ScreenTime
                 double dailyAvg = validDays.Average(d => d.ForegroundSeconds);
                 TrendText.Text = LocalizationManager.Pick($"日均 {FormatDuration(dailyAvg)}", $"Avg {FormatDuration(dailyAvg)}/d");
                 TrendPill.Background = ThemeManager.GetBrush("AccentSoft");
+                TrendPill.BorderBrush = ThemeManager.GetBrush("HeroBorder");
                 TrendText.Foreground = ThemeManager.GetBrush("AccentText");
                 var weekdays = validDays.Where(d => DateTime.TryParse(d.Date, out var dt) && dt.DayOfWeek is >= DayOfWeek.Monday and <= DayOfWeek.Friday).ToList();
                 var weekends = validDays.Where(d => DateTime.TryParse(d.Date, out var dt) && dt.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday).ToList();
@@ -543,18 +585,21 @@ namespace ScreenTime
             {
                 TrendText.Text = LocalizationManager.Pick("与前一日持平", "Same as prev day");
                 TrendPill.Background = ThemeManager.GetBrush("StatusIdleBackground");
+                TrendPill.BorderBrush = ThemeManager.GetBrush("Line");
                 TrendText.Foreground = ThemeManager.GetBrush("Muted");
             }
             else if (pct > 0)
             {
                 TrendText.Text = LocalizationManager.Pick($"较前一日 +{pct}%", $"+{pct}% vs prev");
                 TrendPill.Background = ThemeManager.GetBrush("StatusWarningBackground");
+                TrendPill.BorderBrush = ThemeManager.GetBrush("StatusWarning");
                 TrendText.Foreground = ThemeManager.GetBrush("StatusWarning");
             }
             else
             {
                 TrendText.Text = LocalizationManager.Pick($"较前一日 {pct}%", $"{pct}% vs prev");
                 TrendPill.Background = ThemeManager.GetBrush("StatusGoodBackground");
+                TrendPill.BorderBrush = ThemeManager.GetBrush("StatusGoodBorder");
                 TrendText.Foreground = ThemeManager.GetBrush("StatusGood");
             }
             TrendPill.ToolTip = $"前一日（{_selectedDate.AddDays(-1):M/d}）活跃时长：{FormatDuration(prev.ForegroundSeconds)}";
@@ -638,6 +683,105 @@ namespace ScreenTime
                 _showVisible ? "仅记录升级后采集到的窗口状态，历史无法补算。" : "开始记录后，试着切换几个软件。");
         }
 
+        private void PlayPageTransition(UIElement element)
+        {
+            var transform = new TranslateTransform(0, 6);
+            element.RenderTransform = transform;
+            element.Opacity = 0.35;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            element.BeginAnimation(OpacityProperty, new DoubleAnimation(0.35, 1.0, TimeSpan.FromMilliseconds(145)) { EasingFunction = ease });
+            transform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(6, 0, TimeSpan.FromMilliseconds(145)) { EasingFunction = ease });
+        }
+
+        private void UpdateLiveAppCard(bool enabled, bool paused, bool warning)
+        {
+            bool en = LocalizationManager.IsEnglish;
+            string currentName = !enabled ? (en ? "Not started" : "等待开始")
+                : paused ? (en ? "Paused" : "已暂停")
+                : string.IsNullOrWhiteSpace(_controller.CurrentAppName) ? (en ? "Waiting..." : "等待前台应用")
+                : _controller.CurrentAppName;
+            CurrentAppText.Text = currentName;
+
+            var badgeBrush = warning ? ThemeManager.GetBrush("StatusWarning")
+                : (!enabled || paused) ? ThemeManager.GetBrush("Secondary")
+                : ThemeManager.GetBrush("StatusGood");
+            LiveCardDot.Fill = badgeBrush;
+            LiveCardBadge.Foreground = badgeBrush;
+            LiveCardBadge.Text = warning ? (en ? "Issue" : "异常")
+                : !enabled ? (en ? "Idle" : "未开始")
+                : paused ? (en ? "Paused" : "暂停")
+                : (en ? "Live" : "活跃");
+
+            string appId = _controller.CurrentAppId;
+            if (!string.IsNullOrWhiteSpace(appId))
+            {
+                var todaySummary = _controller.GetDay(_controller.Today);
+                var match = todaySummary.Apps.FirstOrDefault(a => string.Equals(a.AppId, appId, StringComparison.OrdinalIgnoreCase));
+                LiveAppDurationText.Text = match != null && match.Seconds >= 1
+                    ? (en ? "Today " + FormatDuration(match.Seconds) : "今日 " + FormatDuration(match.Seconds))
+                    : (en ? "Tracking locally" : "本地实时记录中");
+            }
+            else
+            {
+                LiveAppDurationText.Text = en ? "100% Local · No cloud" : "本地零上传 · 隐私优先";
+            }
+
+            ImageSource? icon = null;
+            if (!string.IsNullOrWhiteSpace(appId))
+            {
+                try { icon = _controller.GetAppIcon(appId); } catch { }
+            }
+            if (icon != null)
+            {
+                if (!ReferenceEquals(_liveIconSource, icon) || _liveIconAppId != appId)
+                {
+                    _liveIconSource = icon;
+                    _liveIconAppId = appId;
+                    LiveAppIcon.Background = Brushes.Transparent;
+                    LiveAppIcon.Child = new Image { Source = icon, Width = 22, Height = 22, Stretch = Stretch.Uniform };
+                }
+            }
+            else if (_liveIconSource != null || _liveIconAppId != currentName)
+            {
+                _liveIconSource = null;
+                _liveIconAppId = currentName;
+                string color = string.IsNullOrWhiteSpace(appId) ? "#6373F2" : AppColors[(int)((uint)StableHash(appId) % AppColors.Length)];
+                LiveAppIcon.Background = Brush(color);
+                string initial = string.IsNullOrWhiteSpace(currentName) ? "S"
+                    : currentName.Substring(0, Math.Min(currentName.Length, currentName[0] <= 127 ? 2 : 1)).ToUpperInvariant();
+                LiveAppIcon.Child = new TextBlock
+                {
+                    Text = initial, Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                };
+            }
+        }
+
+        private void JumpToCategory(string categoryId)
+        {
+            _selectedCategory = categoryId;
+            _page = "apps";
+            _appPage = 0;
+            bool prevReady = _ready;
+            _ready = false;
+            CategoryFilterBox.SelectedValue = categoryId;
+            _ready = prevReady;
+            Render();
+        }
+
+        private void JumpSettings_Click(object sender, RoutedEventArgs e)
+        {
+            string tag = (sender as Button)?.Tag as string ?? "appearance";
+            FrameworkElement target = tag switch
+            {
+                "tracking" => SettingsTrackingCard,
+                "wellness" => SettingsWellnessCard,
+                "data" => SettingsDataCard,
+                _ => SettingsAppearanceCard
+            };
+            target.BringIntoView();
+        }
+
         private void RenderCategoryBreakdown(List<AppUsage> visibleApps)
         {
             double total = visibleApps.Sum(AppSeconds);
@@ -665,20 +809,31 @@ namespace ScreenTime
             {
                 var item = grouped[i];
                 double share = item.Seconds / total;
+                string catId = item.Info.Id;
                 CategoryBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, share), GridUnitType.Star) });
                 var seg = new Border
                 {
                     Background = ThemeManager.LegacyBrush(item.Info.ColorHex),
                     Margin = i > 0 ? new Thickness(1.5, 0, 0, 0) : new Thickness(0),
-                    ToolTip = $"{(en ? item.Info.EnName : item.Info.ZhName)} · {FormatDuration(item.Seconds)} ({share:P0})"
+                    Cursor = Cursors.Hand,
+                    ToolTip = $"{(en ? item.Info.EnName : item.Info.ZhName)} · {FormatDuration(item.Seconds)} ({share:P0})\n" + (en ? "Click to filter apps" : "点击筛选此分类应用")
                 };
+                seg.MouseLeftButtonUp += (_, _) => JumpToCategory(catId);
                 Grid.SetColumn(seg, i);
                 CategoryBarGrid.Children.Add(seg);
             }
             foreach (var item in grouped.Take(4))
             {
                 double share = item.Seconds / total;
-                var legend = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 2), ToolTip = $"{(en ? item.Info.EnName : item.Info.ZhName)} · {FormatDuration(item.Seconds)}" };
+                string catId = item.Info.Id;
+                var legend = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Margin = new Thickness(0, 0, 10, 2),
+                    Cursor = Cursors.Hand,
+                    ToolTip = $"{(en ? item.Info.EnName : item.Info.ZhName)} · {FormatDuration(item.Seconds)}\n" + (en ? "Click to filter" : "点击筛选此分类")
+                };
+                legend.MouseLeftButtonUp += (_, _) => JumpToCategory(catId);
                 legend.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = ThemeManager.LegacyBrush(item.Info.ColorHex), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
                 var txt = new TextBlock { Text = $"{(en ? item.Info.EnName : item.Info.ZhName)} {share:P0}", FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center };
                 txt.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
@@ -722,6 +877,10 @@ namespace ScreenTime
         {
             public Button Button = new Button();
             public TextBlock NameText = new TextBlock();
+            public Border CategoryBadge = new Border();
+            public TextBlock CategoryText = new TextBlock();
+            public Border LimitBadge = new Border();
+            public TextBlock LimitText = new TextBlock();
             public TextBlock DurationText = new TextBlock();
             public TextBlock? PercentText;
             public Border Icon = new Border();
@@ -778,23 +937,59 @@ namespace ScreenTime
         private AppRowView CreateAppRow(bool full, bool compact)
         {
             var row = new AppRowView();
+            row.CategoryText = new TextBlock { FontSize = 10, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center };
+            row.CategoryBadge = new Border
+            {
+                CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 1, 5, 1),
+                Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                Child = row.CategoryText
+            };
+            row.LimitText = new TextBlock { FontSize = 10, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center };
+            row.LimitBadge = new Border
+            {
+                CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 1, 5, 1),
+                Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed, Child = row.LimitText
+            };
+
+            Grid BuildNameCluster(double fontSize, FontWeight weight)
+            {
+                var cluster = new Grid { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                cluster.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                cluster.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                cluster.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                cluster.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.NameText = new TextBlock
+                {
+                    FontSize = fontSize, FontWeight = weight, TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center, MaxWidth = full ? 260 : 126
+                };
+                Grid.SetColumn(row.NameText, 0);
+                Grid.SetColumn(row.CategoryBadge, 1);
+                Grid.SetColumn(row.LimitBadge, 2);
+                cluster.Children.Add(row.NameText);
+                cluster.Children.Add(row.CategoryBadge);
+                cluster.Children.Add(row.LimitBadge);
+                return cluster;
+            }
+
             if (!full)
             {
-                // Clean Bento row: 20px icon + App Name (left) + Duration (right) over a sleek 5px full-pill bar.
+                // Scheme A Bento row: icon + name + category/limit badge + duration over sleek pill bar.
                 var stack = new StackPanel { Margin = new Thickness(0, 5, 0, 5) };
                 var topLine = new Grid();
                 topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
                 topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.Icon = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-                row.NameText = new TextBlock { FontSize = 13, FontWeight = FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+                var nameCluster = BuildNameCluster(13, FontWeights.Medium);
                 row.DurationText = new TextBlock { FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
                 row.DurationText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 Typography.SetNumeralAlignment(row.DurationText, FontNumeralAlignment.Tabular);
-                Grid.SetColumn(row.NameText, 1);
+                Grid.SetColumn(nameCluster, 1);
                 Grid.SetColumn(row.DurationText, 2);
                 topLine.Children.Add(row.Icon);
-                topLine.Children.Add(row.NameText);
+                topLine.Children.Add(nameCluster);
                 topLine.Children.Add(row.DurationText);
                 stack.Children.Add(topLine);
 
@@ -817,8 +1012,8 @@ namespace ScreenTime
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
             row.Icon = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
             grid.Children.Add(row.Icon);
-            row.NameText = new TextBlock { FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-            Grid.SetColumn(row.NameText, 1); grid.Children.Add(row.NameText);
+            var fullCluster = BuildNameCluster(13, FontWeights.Normal);
+            Grid.SetColumn(fullCluster, 1); grid.Children.Add(fullCluster);
             row.DurationText = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.Medium, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
             Typography.SetNumeralAlignment(row.DurationText, FontNumeralAlignment.Tabular);
             Grid.SetColumn(row.DurationText, 2); grid.Children.Add(row.DurationText);
@@ -844,6 +1039,35 @@ namespace ScreenTime
             string color = AppColors[(int)((uint)StableHash(app.AppId ?? name) % AppColors.Length)];
             row.NameText.Text = name;
             row.NameText.ToolTip = name;
+
+            // Scheme A Category Badge & Optional Daily Soft Limit Progress Badge
+            bool en = LocalizationManager.IsEnglish;
+            var catInfo = AppCategoryCatalog.GetInfo(_controller.GetAppCategory(app.AppId ?? "", name));
+            var catColor = (Color)ColorConverter.ConvertFromString(catInfo.ColorHex);
+            var catBg = new SolidColorBrush(Color.FromArgb(_controller.DarkMode ? (byte)0x2E : (byte)0x20, catColor.R, catColor.G, catColor.B));
+            catBg.Freeze();
+            var catFg = new SolidColorBrush(_controller.DarkMode
+                ? Color.FromRgb((byte)Math.Min(255, catColor.R + 48), (byte)Math.Min(255, catColor.G + 48), (byte)Math.Min(255, catColor.B + 48))
+                : catColor);
+            catFg.Freeze();
+            row.CategoryBadge.Background = catBg;
+            row.CategoryText.Foreground = catFg;
+            row.CategoryText.Text = en ? catInfo.EnName : catInfo.ZhName;
+
+            int? dailyLimit = !IsMultiDay && _selectedDate == _controller.Today ? _controller.GetAppDailyLimitMinutes(app.AppId ?? "") : null;
+            if (dailyLimit is int limitMins && limitMins > 0)
+            {
+                int usedPct = (int)Math.Round(app.Seconds / (limitMins * 60d) * 100);
+                bool exceeded = usedPct >= 100;
+                row.LimitBadge.Background = ThemeManager.GetBrush("StatusWarningBackground");
+                row.LimitText.Foreground = ThemeManager.GetBrush(exceeded ? "Danger" : "StatusWarning");
+                row.LimitText.Text = en ? $"{usedPct}% limit" : $"限额 {usedPct}%";
+                row.LimitBadge.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                row.LimitBadge.Visibility = Visibility.Collapsed;
+            }
             bool legacy = _summary?.HasLegacyActivity == true;
             double share = AppShare(app);
             row.Share = topSeconds > 0 ? Math.Clamp(AppSeconds(app) / topSeconds, 0, 1) : share;
@@ -1062,6 +1286,16 @@ namespace ScreenTime
                     ShowToast(LocalizationManager.Pick("数据保留策略已更新", "Retention policy saved"));
                 });
             }
+        }
+        private void PointerGlow_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_ready || _rendering) return;
+            Safe(() =>
+            {
+                bool enabled = PointerGlowCheck.IsChecked == true;
+                _controller.PointerGlowEnabled = enabled;
+                PointerGlow.SetGlobalEnabled(enabled);
+            });
         }
         private void Topmost_Changed(object sender, RoutedEventArgs e) { if (_ready && !_rendering) Safe(() => _controller.AlwaysOnTop = TopmostCheck.IsChecked == true); }
         private void Exit_Click(object sender, RoutedEventArgs e) => _controller.Exit();

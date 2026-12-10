@@ -10,6 +10,7 @@ namespace ScreenTime;
 public sealed class ActivityRing : FrameworkElement
 {
     private static readonly Typeface ValueFace = new(new FontFamily("Segoe UI Variable Display, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private static readonly Typeface CaptionFace = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     private static readonly CultureInfo ZhCn = CultureInfo.GetCultureInfo("zh-CN");
 
     private double? _ratio;
@@ -60,11 +61,17 @@ public sealed class ActivityRing : FrameworkElement
         double side = Math.Min(RenderSize.Width, RenderSize.Height);
         if (side <= 16) return;
         var center = new Point(RenderSize.Width / 2, RenderSize.Height / 2);
-        double thickness = Math.Clamp(side * 0.092, 5.5, 8.5);
+        double thickness = Math.Clamp(side * 0.095, 4.6, 8.2);
         double radius = side / 2 - thickness / 2 - 2;
         if (radius <= 4) return;
 
         EnsurePens(thickness);
+        if (_ratio.HasValue && _ratio.Value > 0 && ThemeManager.IsDark)
+        {
+            drawing.PushOpacity(0.08);
+            drawing.DrawEllipse(ThemeManager.GetBrush("Accent"), null, center, radius + 3, radius + 3);
+            drawing.Pop();
+        }
         drawing.DrawEllipse(null, _trackPen, center, radius, radius);
 
         if (_ratio is double ratio && ratio > 0)
@@ -90,10 +97,24 @@ public sealed class ActivityRing : FrameworkElement
         }
 
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        double fontSize = Math.Clamp(side * 0.24, 14, 24);
+        bool showCaption = side >= 72;
+        double fontSize = Math.Clamp(side * (showCaption ? 0.215 : 0.26), 12.0, 22);
         var valueText = new FormattedText(ValueLabel, ZhCn, FlowDirection.LeftToRight, ValueFace,
-            fontSize, ThemeManager.GetBrush("AccentText"), dpi);
-        drawing.DrawText(valueText, new Point(center.X - valueText.Width / 2, center.Y - valueText.Height / 2));
+            fontSize, ThemeManager.GetBrush("HeroNumber"), dpi);
+        if (showCaption)
+        {
+            string caption = LocalizationManager.Pick("活跃率", "Active");
+            var subText = new FormattedText(caption, ZhCn, FlowDirection.LeftToRight, CaptionFace,
+                10, ThemeManager.GetBrush("Muted"), dpi);
+            double totalHeight = valueText.Height + subText.Height - 2;
+            double topY = center.Y - totalHeight / 2;
+            drawing.DrawText(valueText, new Point(center.X - valueText.Width / 2, topY));
+            drawing.DrawText(subText, new Point(center.X - subText.Width / 2, topY + valueText.Height - 2));
+        }
+        else
+        {
+            drawing.DrawText(valueText, new Point(center.X - valueText.Width / 2, center.Y - valueText.Height / 2));
+        }
     }
 
     private string ValueLabel => _ratio.HasValue ? _ratio.Value.ToString("P0", ZhCn) : "—";

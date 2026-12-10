@@ -19,13 +19,14 @@ public sealed class TrackingService : IDisposable
     private HwndSource? _source;
     private DispatcherTimer? _timer;
     private Exception? _startupError;
-    private volatile TrackingSnapshot _snapshot = new("正在初始化", "等待开始记录", "尚未采集", "", null, false, 0, 0);
+    private volatile TrackingSnapshot _snapshot = new("正在初始化", "", "等待开始记录", "尚未采集", "", null, false, 0, 0);
     private string? _samplingError;
     private int _ticks;
     private bool _disposed;
     private volatile bool _stopped;
 
     public string StatusText => _snapshot.Status;
+    public string CurrentAppId => _snapshot.AppId;
     public string CurrentAppName => _snapshot.App;
     public string DisplayStateText => _snapshot.Display;
     public string DiagnosticText => _snapshot.Diagnostic;
@@ -105,7 +106,7 @@ public sealed class TrackingService : IDisposable
     {
         if (_tracker == null) return;
         _snapshot = new TrackingSnapshot(_samplingError == null ? _tracker.StatusText : "采集异常 · " + _samplingError,
-            _tracker.CurrentAppName, _tracker.DisplayStateText,
+            _tracker.CurrentAppId, _tracker.CurrentAppName, _tracker.DisplayStateText,
             "samplerThread=" + Environment.CurrentManagedThreadId + "; ticks=" + _ticks + "; " + _tracker.DiagnosticText,
             _tracker.InputIdleSeconds, _tracker.IsIdle, Environment.CurrentManagedThreadId, _ticks);
     }
@@ -172,6 +173,6 @@ public sealed class TrackingService : IDisposable
         }
     }
 
-    private sealed record TrackingSnapshot(string Status, string App, string Display, string Diagnostic,
+    private sealed record TrackingSnapshot(string Status, string AppId, string App, string Display, string Diagnostic,
         double? IdleSeconds, bool IsIdle, int ThreadId, int Ticks);
 }

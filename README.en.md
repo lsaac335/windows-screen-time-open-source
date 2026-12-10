@@ -6,14 +6,14 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-[![Release](https://img.shields.io/github/v/release/lsaac335/windows-screen-time-open-source?label=Release&color=4F5CE0)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.7.0)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.7.0)
+[![Release](https://img.shields.io/github/v/release/lsaac335/windows-screen-time-open-source?label=Release&color=4F5CE0)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.8.0)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.8.0)
 [![Runtime](https://img.shields.io/badge/.NET-Desktop%20Runtime%208%2B-512BD4)](https://dotnet.microsoft.com/download/dotnet/8.0)
 [![UI](https://img.shields.io/badge/UI-English%20%7C%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-7C8AFF)](#core-features)
 [![Dependencies](https://img.shields.io/badge/Third--Party%20NuGet-0-34D399)](THIRD-PARTY-NOTICES.md)
 [![License](https://img.shields.io/badge/License-MIT-34D399)](LICENSE)
 
-[Download for Windows x64 (v0.7.0)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.7.0) · [English User Guide](docs/USER_GUIDE.en.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/lsaac335/windows-screen-time-open-source/issues)
+[Download for Windows x64 (v0.8.0)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.8.0) · [English User Guide](docs/USER_GUIDE.en.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/lsaac335/windows-screen-time-open-source/issues)
 
 </div>
 
@@ -189,6 +189,7 @@ dotnet run --project tests/DesktopTests/DesktopTests.csproj -c Release -- --them
 
 ### Recent Releases
 
+- **v0.8.0**: Dark R1 (Obsidian Graphite) & Light L1 (Porcelain Studio) UI architecture redesign preserving signature indigo-to-cyan data bars; full-height docked navigation rail, asymmetric 3-tile KPI bento row, redesigned floating desktop widget with crisp high-contrast Active Time plate, mini `ActivityRing`, and inline screen/foreground strip, demand-driven Liquid Glass pointer illumination (`PointerGlow`, 0% idle CPU), and refined 3-tile KPI blocks in App Details.
 - **v0.7.0**: 30-day monthly view & weekday/weekend averages, smart app categories & breakdown bar, hidden-app list, gentle break reminders & per-app daily soft limits, desktop widget compact mode / opacity / quick metric switch, rounded themed dialogs & non-blocking toasts, one-click `.zip` backup/restore & custom retention, built-in English / Chinese live switching, keyboard shortcuts & per-monitor high-DPI window restoration.
 - **v0.6.0**: Silent Windows shutdown/sign-out flush, global crash handlers & rotating local diagnostics bundle, retryable atomic writes & non-destructive corrupt-file quarantine, portable/Program Files storage resolution, elevated process snapshot & UWP icon/name resolution, throttled background status I/O, and clean separation of tests from production binaries.
 - **v0.5.3**: Minimalist Obsidian UI, real app icons, and rendering optimizations.

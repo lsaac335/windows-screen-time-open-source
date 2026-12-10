@@ -41,6 +41,7 @@ public sealed class AppController : IAppController, IDisposable
     public bool IsPaused => !_settings.RecordingEnabled || _settings.Paused;
     public bool HasError => _error != null || (_tracker?.StatusText.Contains("异常", StringComparison.Ordinal) ?? false);
     public string StatusText => _error != null ? "采集异常 · " + _error : !_settings.RecordingEnabled ? "尚未开始记录" : _tracker?.StatusText ?? "正在初始化";
+    public string CurrentAppId => _tracker?.CurrentAppId ?? "";
     public string CurrentAppName => _tracker?.CurrentAppName ?? "等待开始记录";
     public string DisplayStateText => _tracker?.DisplayStateText ?? "尚未采集";
     public bool AutoStartNeedsRepair => AutoStartManager.GetState() == AutoStartManager.RegistrationState.EnabledOtherPath;
@@ -220,6 +221,20 @@ public sealed class AppController : IAppController, IDisposable
             _settings.AlwaysOnTop = value;
             try { _settings.Save(_settingsPath); }
             catch { _settings.AlwaysOnTop = previous; throw; }
+            Updated?.Invoke();
+        }
+    }
+
+    public bool PointerGlowEnabled
+    {
+        get => _settings.PointerGlowEnabled;
+        set
+        {
+            if (_settings.PointerGlowEnabled == value) return;
+            var previous = _settings.PointerGlowEnabled;
+            _settings.PointerGlowEnabled = value;
+            try { _settings.Save(_settingsPath); }
+            catch { _settings.PointerGlowEnabled = previous; throw; }
             Updated?.Invoke();
         }
     }

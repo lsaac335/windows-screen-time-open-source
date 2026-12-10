@@ -6,14 +6,14 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-[![Release](https://img.shields.io/github/v/release/lsaac335/windows-screen-time-open-source?label=Release&color=4F5CE0)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.7.0)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.7.0)
+[![Release](https://img.shields.io/github/v/release/lsaac335/windows-screen-time-open-source?label=Release&color=4F5CE0)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.8.0)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.8.0)
 [![Runtime](https://img.shields.io/badge/.NET-Desktop%20Runtime%208%2B-512BD4)](https://dotnet.microsoft.com/download/dotnet/8.0)
 [![UI](https://img.shields.io/badge/UI-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87%20%7C%20English-7C8AFF)](#核心功能)
 [![Dependencies](https://img.shields.io/badge/Third--Party%20NuGet-0-34D399)](THIRD-PARTY-NOTICES.md)
 [![License](https://img.shields.io/badge/License-MIT-34D399)](LICENSE)
 
-[下载 Windows x64 便携版 (v0.7.0)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.7.0) · [详细使用说明](使用说明.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/lsaac335/windows-screen-time-open-source/issues)
+[下载 Windows x64 便携版 (v0.8.0)](https://github.com/lsaac335/windows-screen-time-open-source/releases/tag/v0.8.0) · [详细使用说明](使用说明.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/lsaac335/windows-screen-time-open-source/issues)
 
 </div>
 
@@ -243,6 +243,7 @@ dotnet run --project tests/DesktopTests/DesktopTests.csproj -c Release -- --them
 
 ### 近期版本亮点
 
+- **v0.8.0**：深浅双主题精密架构重构（深色曜石炭黑 R1 + 浅色瓷白精密 L1，完整保留蓝青数据色条）、全高一体化贴边导航栏与顶部三联不对称独立 KPI 数据方块、桌面小组件升级为清晰轮廓的精密铭牌板块（含左侧渐变色标、迷你活跃环与亮屏/前台副行）、液态玻璃惯性追光（`PointerGlow`，停稳零占用）以及应用详情页三联数据块视觉升级。
 - **v0.7.0**：近 30 天月度视图与工作日/周末日均趋势、智能应用分类占比条与自定义覆盖、榜单隐藏名单、护眼久坐提醒与单应用每日软限额、桌面小组件紧凑模式/透明度/指标快切、全套圆角主题弹窗与非阻塞 Toast、一键 `.zip` 完整备份恢复与自定义保留天数、内置简体中文/English 实时切换、全局快捷键与多屏高 DPI 窗口还原。
 - **v0.6.0**：关机/注销静默抢救末段数据、全线程崩溃捕获与本地环形诊断日志包、原子写重试与损坏文件无损隔离、便携/安装双目录解析、管理员提权进程快照识别、UWP 本地化名称与后台异步高清图标加载、后台写盘节流、生产包剥离测试代码。
 - **v0.5.3**：极简黑曜石（Obsidian）视觉界面、真实应用图标展示与渲染性能优化。

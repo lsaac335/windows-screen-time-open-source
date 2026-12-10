@@ -27,80 +27,162 @@ public static class ThemeManager
             result.Add(key, brush);
         }
         void Solid(string key, string night, string day) => Add(key, new SolidColorBrush(Parse(dark ? night : day)));
-        LinearGradientBrush Linear(string[] night, string[] day, bool vertical = false)
+        LinearGradientBrush Linear(string[] night, string[] day, bool vertical = false, bool diagonal = false)
         {
             var colors = dark ? night : day;
-            var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(vertical ? 0 : 1, 1) };
+            var brush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = diagonal ? new Point(1, 1) : new Point(vertical ? 0 : 1, vertical ? 1 : 0)
+            };
             for (int index = 0; index < colors.Length; index++)
                 brush.GradientStops.Add(new GradientStop(Parse(colors[index]), (double)index / (colors.Length - 1)));
             return brush;
         }
-        Solid("WindowBackground", "#0B0D14", "#F2F4F8");
-        Solid("CardBackground", "#131722", "#FFFFFF");
-        Solid("CardAltBackground", "#191E2D", "#F5F7FC");
-        Solid("Ink", "#F3F5F9", "#111827");
-        Solid("Muted", "#8E97AA", "#64748B");
-        Solid("Secondary", "#667085", "#94A3B8");
-        Solid("Line", "#202636", "#E6EAF2");
+        Brush DarkLinearLightSolid(string[] night, string day, bool vertical = true, bool diagonal = false) =>
+            dark ? Linear(night, new[] { day, day }, vertical: vertical, diagonal: diagonal) : new SolidColorBrush(Parse(day));
+
+        // === Architectural Neutral Surfaces (Dark R1 Obsidian Graphite / Light L1 Porcelain Studio) ===
+        Solid("WindowBackground", "#0A0B0F", "#F2F4F8");
+        Solid("CardBackground", "#15171E", "#FFFFFF");
+        Solid("CardAltBackground", "#1C1F28", "#F4F6FA");
+        Solid("Ink", "#F5F7FA", "#111318");
+        Solid("HeroNumber", "#FAFAFC", "#111318");
+        Solid("Muted", "#949BA8", "#5E6676");
+        Solid("Secondary", "#676E7D", "#8B93A3");
+        Solid("Line", "#18FFFFFF", "#E5E9F1");
+
+        // === Preserved Signature Data Bar & Accent Palette ===
         Solid("Accent", "#7C8AFF", "#4F5CE0");
         Solid("AccentFill", "#5B6AF0", "#4F5CE0");
-        Solid("AccentSoft", "#1D2340", "#EEF0FE");
-        Solid("AccentText", "#B8C2FF", "#3F4CC7");
+        Solid("AccentSoft", "#287C8AFF", "#EBF0FF");
+        Solid("AccentText", "#D6E0FF", "#3B48C4");
         Solid("FocusStroke", "#8F9BFF", "#4F5CE0");
-        Solid("ToggleTrack", "#2F374C", "#CBD5E1");
+        Solid("ToggleTrack", "#2F3442", "#CBD5E1");
         Solid("OnAccent", "#FFFFFF", "#FFFFFF");
-        Solid("SidebarMuted", "#8E97AA", "#475569");
+
+        // === Docked Left Rail Navigation ===
+        Add("SidebarBackground", Linear(new[] { "#101217", "#0C0E12" },
+                                        new[] { "#F8F9FC", "#F4F6FA" }, vertical: true));
+        Solid("SidebarBorder", "#16FFFFFF", "#E1E5EE");
+        Solid("SidebarActive", "#247C8AFF", "#EBF0FF");
+        Solid("SidebarMuted", "#949BA8", "#5E6676");
+
+        // === Semantic Status ===
         Solid("GlassDepth", "#6004060C", "#120F172A");
         Solid("StatusGood", "#34D399", "#059669");
-        Solid("StatusGoodBackground", "#112923", "#E6F7F0");
+        Solid("StatusGoodBackground", "#2010B981", "#E8F8F1");
+        Solid("StatusGoodBorder", "#5034D399", "#B3E6D1");
         Solid("StatusWarning", "#FBBF24", "#B45309");
         Solid("StatusWarningBackground", "#2B2212", "#FEF3DC");
-        Solid("StatusIdleBackground", "#1B2030", "#EEF1F6");
-        Solid("ChartGrid", "#1B2130", "#EEF1F6");
-        Solid("ChartAxis", "#757F94", "#8A94A6");
-        Solid("ChartScreen", "#252E4A", "#DCE1F8");
-        Solid("ChartScreenStroke", "#16FFFFFF", "#124F5CE0");
+        Solid("StatusIdleBackground", "#1C1F28", "#EEF1F6");
+
+        // === Charts & Progress Bars ===
+        Solid("ChartGrid", "#1B1E28", "#EEF1F6");
+        Solid("ChartGuideStroke", "#16FFFFFF", "#140F172A");
+        Solid("ChartAxis", "#757D8E", "#7E8799");
+        Solid("ChartScreen", "#252832", "#E4E9F2");
+        Solid("ChartScreenFill", "#FF252832", "#FFE4E9F2");
+        Solid("ChartScreenStroke", "#26FFFFFF", "#FFD2DAE8");
         Solid("ChartForeground", "#7C8AFF", "#4F5CE0");
         Solid("ChartMissing", "#06FFFFFF", "#050F172A");
         Solid("ChartHatch", "#10FFFFFF", "#100F172A");
         Solid("ChartFuture", "#05FFFFFF", "#040F172A");
-        Solid("InputBackground", "#0F121B", "#FFFFFF");
-        Solid("Danger", "#F87171", "#DC2626");
-        Solid("CaptionHover", "#14FFFFFF", "#0C0F172A");
-        Solid("CaptionPressed", "#20FFFFFF", "#140F172A");
-        Solid("HoverOverlay", "#10FFFFFF", "#080F172A");
-        Solid("PressedOverlay", "#1E000000", "#100F172A");
-        Solid("RowHover", "#10FFFFFF", "#80EEF0FE");
-        Solid("ProgressTrack", "#16FFFFFF", "#E8ECF4");
-        Solid("ChartScreenFill", "#367C8AFF", "#2B4F5CE0");
-        Solid("ChartHoverBand", "#147C8AFF", "#124F5CE0");
-        Solid("RingTrack", "#232A3E", "#E6EAF3");
+        Solid("ChartHoverBand", "#147C8AFF", "#104F5CE0");
+        Solid("ProgressTrack", "#15FFFFFF", "#EBEEF5");
+        Solid("RingTrack", "#262A35", "#E5E9F2");
+        Solid("ScreenProgressFill", "#4B5568", "#94A3B8");
+        Solid("MetricIconBg", "#14FFFFFF", "#EBEEF5");
+
         Add("ChartForegroundBrush", Linear(new[] { "#7C8AFF", "#46C6E8" },
                                            new[] { "#4F5CE0", "#0EA5E9" }, vertical: true));
         Add("ProgressBarBrush", Linear(new[] { "#7C8AFF", "#46C6E8" },
                                        new[] { "#4F5CE0", "#0EA5E9" }, vertical: false));
         Add("RingAccent", Linear(new[] { "#7C8AFF", "#5A9BF6", "#46C6E8" },
-                                 new[] { "#4F5CE0", "#2B85E8", "#0EA5E9" }));
-        Solid("GlassCardEdge", "#202636", "#E6EAF2");
-        Solid("GlassEdge", "#2A3248", "#E0E5F0");
-        Solid("GlassInset", "#12FFFFFF", "#66FFFFFF");
-        Solid("GlassControl", "#171C2B", "#FFFFFF");
-        Solid("SidebarActive", "#1D2340", "#EEF0FE");
-        Solid("GlassSelection", "#212848", "#EEF0FE");
-        Solid("GlassCard", "#131722", "#FFFFFF");
-        Add("GlassBackdrop", Linear(new[] { "#0B0D14", "#0E111B" },
-                                    new[] { "#F3F5F8", "#EDF0F5" }, vertical: true));
+                                 new[] { "#4F5CE0", "#2B85E8", "#0EA5E9" }, diagonal: true));
+
+        // === Inputs, Overlays & Interactive States ===
+        Solid("InputBackground", "#0F1117", "#FFFFFF");
+        Solid("Danger", "#F87171", "#DC2626");
+        Solid("CaptionHover", "#14FFFFFF", "#0C0F172A");
+        Solid("CaptionPressed", "#20FFFFFF", "#140F172A");
+        Solid("HoverOverlay", "#10FFFFFF", "#080F172A");
+        Solid("PressedOverlay", "#1E000000", "#100F172A");
+        Solid("RowHover", "#10FFFFFF", "#70EBF0FF");
+        Solid("GlassInset", "#18FFFFFF", "#80FFFFFF");
+        Solid("GlassControl", "#191C24", "#FFFFFF");
+        Solid("GlassSelection", "#287C8AFF", "#EBF0FF");
         Solid("MainWindowEdgeDepth", "#00000000", "#00000000");
-        Solid("SidebarBackground", "#111520", "#FFFFFF");
-        Add("GlassHero", Linear(new[] { "#181E30", "#131724" },
-                                new[] { "#FFFFFF", "#F5F7FF" }));
-        Solid("GlassWidget", "#111520", "#FFFFFF");
+
+        // === Data Cards, Hero & Header Capsules ===
+        Add("GlassBackdrop", Linear(new[] { "#0B0C10", "#08090C" },
+                                    new[] { "#F2F4F8", "#ECEFF5" }, vertical: true));
+        Add("GlassCard", Linear(new[] { "#16181F", "#12141A" },
+                                new[] { "#FFFFFF", "#FFFFFF" }, vertical: true));
+        Add("GlassCardEdge", DarkLinearLightSolid(new[] { "#2EFFFFFF", "#10FFFFFF" }, "#DFE4EE", vertical: true));
+        Add("GlassEdge", DarkLinearLightSolid(new[] { "#3CFFFFFF", "#18FFFFFF" }, "#D0D8E8", vertical: true));
+        Add("CardTopHighlight", Linear(new[] { "#00FFFFFF", "#44DCE6FF", "#00FFFFFF" },
+                                       new[] { "#00FFFFFF", "#90FFFFFF", "#00FFFFFF" }, vertical: false));
+
+        Add("LiveCardBackground", DarkLinearLightSolid(new[] { "#1A1D25", "#15171E" }, "#FFFFFF", vertical: true));
+        Add("LiveCardBorder", DarkLinearLightSolid(new[] { "#2EFFFFFF", "#12FFFFFF" }, "#E0E5EF", vertical: true));
+
+        Solid("DateCapsuleBackground", "#13151B", "#FFFFFF");
+        Solid("DateCapsuleBorder", "#20FFFFFF", "#DDE2EC");
+        Solid("MetricToolbarBackground", "#0E1015", "#F1F3F8");
+        Solid("MetricToolbarBorder", "#1DFFFFFF", "#E1E5EE");
+
+        Add("GlassHero", Linear(new[] { "#1B1E28", "#14161D" },
+                                new[] { "#FFFFFF", "#F9FBFF" }, diagonal: true));
+        Add("HeroBorder", DarkLinearLightSolid(new[] { "#5696A8FF", "#18FFFFFF" }, "#CFD8F2", vertical: true));
+
+        var heroAmbient = new RadialGradientBrush
+        {
+            GradientOrigin = new Point(0.18, 0.0),
+            Center = new Point(0.18, 0.0),
+            RadiusX = 0.80,
+            RadiusY = 0.90
+        };
+        heroAmbient.GradientStops.Add(new GradientStop(Parse(dark ? "#1E7C8AFF" : "#124F5CE0"), 0.0));
+        heroAmbient.GradientStops.Add(new GradientStop(Parse(dark ? "#0846C6E8" : "#050EA5E9"), 0.52));
+        heroAmbient.GradientStops.Add(new GradientStop(Parse(dark ? "#0014161D" : "#00FFFFFF"), 1.0));
+        Add("HeroAmbient", heroAmbient);
+
+        // === Desktop Widget (Crisp Active Time Plate Silhouette in Dark & Light) ===
+        Add("GlassWidget", Linear(new[] { "#14161C", "#0E1015" },
+                                  new[] { "#FFFFFF", "#FAFBFD" }, vertical: true));
+        Add("WidgetOuterBorder", DarkLinearLightSolid(new[] { "#44FFFFFF", "#18FFFFFF" }, "#D5DCE8", vertical: true));
+        Add("WidgetHeroInset", Linear(new[] { "#F220232C", "#EA171920" },
+                                      new[] { "#F4F6FB", "#EDF1F8" }, vertical: true));
+        Add("WidgetHeroBorder", DarkLinearLightSolid(new[] { "#56FFFFFF", "#307C8AFF", "#1EFFFFFF" }, "#D4DCEB", vertical: true));
+        Add("WidgetHeroHighlight", Linear(new[] { "#00FFFFFF", "#55D8E4FF", "#00FFFFFF" },
+                                          new[] { "#00FFFFFF", "#90FFFFFF", "#00FFFFFF" }, vertical: false));
+        var widgetAmbient = new RadialGradientBrush
+        {
+            GradientOrigin = new Point(0.18, 0.0),
+            Center = new Point(0.18, 0.0),
+            RadiusX = 0.78,
+            RadiusY = 0.90
+        };
+        widgetAmbient.GradientStops.Add(new GradientStop(Parse(dark ? "#1E7C8AFF" : "#00FFFFFF"), 0.0));
+        widgetAmbient.GradientStops.Add(new GradientStop(Parse(dark ? "#00171920" : "#00FFFFFF"), 1.0));
+        Add("WidgetHeroAmbient", widgetAmbient);
+        Solid("WidgetSubText", "#D0D5E0", "#4B5565");
+
+        // === App Details 3-KPI Data Blocks ===
+        Add("KpiActiveBackground", Linear(new[] { "#287C8AFF", "#1246C6E8" },
+                                          new[] { "#F3F6FF", "#EAF0FF" }, diagonal: true));
+        Add("KpiActiveBorder", DarkLinearLightSolid(new[] { "#6898A8FF", "#2C46C6E8" }, "#C3D0F7", vertical: true));
+        Add("KpiSubBackground", DarkLinearLightSolid(new[] { "#1C1E25", "#17191F" }, "#FFFFFF", vertical: true));
+        Add("KpiSubBorder", DarkLinearLightSolid(new[] { "#36FFFFFF", "#14FFFFFF" }, "#DFE4EE", vertical: true));
+
         return result;
     }
 
     public static void Apply(Window window, bool dark)
     {
         IsDark = dark;
+        PointerGlow.ApplyTheme(dark);
         var state = States.GetValue(window, _ => new WindowTheme());
         if (state.Dark == dark) return;
         state.Dark = dark;

@@ -19,6 +19,7 @@ public sealed class AppSettings
     public Dictionary<string, int> IdleTimeoutOverrides { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool DarkMode { get; set; } = true;
     public bool FollowSystemTheme { get; set; } = true;
+    public bool PointerGlowEnabled { get; set; } = true;
     public bool AlwaysOnTop { get; set; }
     public bool WidgetEnabled { get; set; } = true;
     public bool WidgetPinned { get; set; }
